@@ -74,18 +74,11 @@ offline.
 
 ## 🖼️ Screenshots
 
-> 📸 *Screenshots folgen in Kürze* — ein Blick in die App: Welcome-Wizard mit
-> Hardware-Erkennung, Dokument-Upload mit Auto-Ersteindruck, der Arbeitszeugnis-Decoder
-> mit Dual-Grading, der Chat und die Einstellungen.
-
-<!-- Sobald die Bilder unter docs/ liegen, diesen Block einkommentieren:
 <div align="center">
-  <img src="docs/screenshot-analyse.png" alt="Arbeitszeugnis-Decoder mit Dual-Grading" width="90%" />
-  <br /><br />
-  <img src="docs/screenshot-upload.png" alt="Upload mit Auto-Ersteindruck" width="45%" />
-  <img src="docs/screenshot-chat.png" alt="Chat pro Dokument" width="45%" />
+  <img src="docs/screenshot-upload.png" alt="DoZii — Startansicht zum Hochladen von PDF, Word, Excel oder Bildern mit Hardware-Status und verbundenem Ollama-Modell" width="100%" />
+  <br />
+  <sub><b>Startansicht.</b> Drag-&amp;-Drop für PDF, DOCX, XLSX und Bilder, Text-Eingabe, Echtzeit-Hardware-Anzeige (CPU/RAM/VRAM) und verbundenes lokales Ollama-Modell.</sub>
 </div>
--->
 
 ## 📋 Die Analyse-Modi
 
