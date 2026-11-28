@@ -18,7 +18,7 @@ deinem Rechner. Keine Cloud, keine Telemetrie, kein CDN.</p>
   <img alt="Electron 44" src="https://img.shields.io/badge/Electron-44-00d4ff?labelColor=0a0a0f&logo=electron&logoColor=white" />
   <img alt="React 19" src="https://img.shields.io/badge/React-19-00d4ff?labelColor=0a0a0f&logo=react&logoColor=white" />
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-strict-00d4ff?labelColor=0a0a0f&logo=typescript&logoColor=white" />
-  <img alt="Windows 10/11" src="https://img.shields.io/badge/Windows-10%2F11-94a3b8?labelColor=0a0a0f&logo=windows&logoColor=white" />
+  <img alt="Windows macOS Linux" src="https://img.shields.io/badge/Plattform-Windows%20%7C%20macOS%20%7C%20Linux-94a3b8?labelColor=0a0a0f" />
 </p>
 
 <sub><a href="#-highlights">Highlights</a> · <a href="#-die-analyse-modi">Analyse-Modi</a> · <a href="#-loslegen">Loslegen</a> · <a href="#-datenschutz--datenablage">Datenschutz</a> · <a href="#-entwicklung">Entwicklung</a></sub>
