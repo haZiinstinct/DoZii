@@ -8,7 +8,9 @@ import ru from './ru.json'
 import ar from './ar.json'
 import ja from './ja.json'
 import zh from './zh.json'
+import i18n from './index'
 import { LANGUAGE_CODES } from '@shared/languages'
+import { MODEL_CATALOG } from '@shared/model-catalog'
 
 const RESOURCES: Record<string, Record<string, unknown>> = { de, en, es, fr, pt, ru, ar, ja, zh }
 
@@ -40,6 +42,13 @@ const dePluralBases = [...new Set(deKeys.filter((k) => PLURAL_RE.test(k)).map(ba
 describe('i18n Key-Paritaet (alle Sprachen)', () => {
   it('SUPPORTED_LANGUAGES und i18n-Ressourcen sind deckungsgleich', () => {
     expect([...LANGUAGE_CODES].sort()).toEqual(Object.keys(RESOURCES).sort())
+  })
+
+  it('loest Modell-Staerken mit Doppelpunkt im Tag sauber auf (nsSeparator: false)', () => {
+    for (const model of MODEL_CATALOG) {
+      const strength = i18n.t(`settings.strengths.${model.name}`, { defaultValue: '' })
+      expect(strength.trim().length, `missing strength for ${model.name}`).toBeGreaterThan(0)
+    }
   })
 
   for (const code of Object.keys(RESOURCES)) {

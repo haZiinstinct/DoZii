@@ -1,20 +1,27 @@
 import Store from 'electron-store'
 import { DEFAULT_SETTINGS, type AppSettings, type FontScale, type ThemeMode } from '@shared/types'
 import { LANGUAGE_CODES } from '@shared/languages'
+import { isValidModelName } from '../ipc/_validators'
 import { logger } from './logger.service'
 
 // electron-store v10 is ESM-only; we need the default export
 type StoreSchema = { settings: AppSettings }
 
 let store: Store<StoreSchema> | null = null
+/** Gecachte, bereinigte Einstellungen - spart Disk-Read + JSON.parse bei jedem Metrics-Poll. */
+let cachedSettings: AppSettings | null = null
+
+function cloneSettings(s: AppSettings): AppSettings {
+  return { ...s, ocrLanguages: [...s.ocrLanguages] }
+}
 
 function getStore(): Store<StoreSchema> {
   if (!store) {
     store = new Store<StoreSchema>({
       name: 'dozii-settings',
-      defaults: { settings: DEFAULT_SETTINGS }
+      defaults: { settings: cloneSettings(DEFAULT_SETTINGS) }
     })
-    logger.info('settings.service', 'Settings store initialized', { path: store.path })
+    logger.info('settings.service', 'Settings store initialized')
   }
   return store
 }
@@ -31,10 +38,11 @@ export const AVAILABLE_OCR_LANGUAGES = ['deu', 'eng'] as const
  * Hosts, die als "der eigene Rechner" gelten. Alles andere ist ein fremder
  * Server - und dorthin gehen die Dokumente nicht.
  */
-const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1', '0.0.0.0'])
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
 
 /**
- * Akzeptiert nur http(s)-URLs auf den eigenen Rechner.
+ * Akzeptiert nur http(s)-URLs auf den eigenen Rechner (ohne Zugangsdaten,
+ * Query, Fragment oder Pfad).
  *
  * Das Kernversprechen der App ist, dass Dokumente den Rechner nicht verlassen.
  * Eine frei setzbare Adresse haette genau das ausgehebelt: wer (versehentlich
@@ -49,6 +57,8 @@ export function isValidOllamaUrl(value: unknown): value is string {
   try {
     const url = new URL(value)
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return false
+    if (url.username || url.password || url.search || url.hash) return false
+    if (url.pathname !== '/' && url.pathname !== '') return false
     return LOOPBACK_HOSTS.has(url.hostname.toLowerCase())
   } catch {
     return false
@@ -74,7 +84,9 @@ function checkSettings(raw: unknown): {
   settings: AppSettings
   invalidKeys: (keyof AppSettings)[]
 } {
-  if (!raw || typeof raw !== 'object') return { settings: { ...DEFAULT_SETTINGS }, invalidKeys: [] }
+  if (!raw || typeof raw !== 'object') {
+    return { settings: cloneSettings(DEFAULT_SETTINGS), invalidKeys: [] }
+  }
   const r = raw as Record<string, unknown>
   const invalidKeys: (keyof AppSettings)[] = []
 
@@ -94,10 +106,14 @@ function checkSettings(raw: unknown): {
   }
 
   const result: AppSettings = {
-    ollamaUrl: pick('ollamaUrl', isValidOllamaUrl(r.ollamaUrl), r.ollamaUrl as string),
+    ollamaUrl: pick(
+      'ollamaUrl',
+      isValidOllamaUrl(r.ollamaUrl),
+      typeof r.ollamaUrl === 'string' ? r.ollamaUrl.replace(/\/+$/, '') : DEFAULT_SETTINGS.ollamaUrl
+    ),
     selectedModel: pick(
       'selectedModel',
-      typeof r.selectedModel === 'string',
+      r.selectedModel === '' || isValidModelName(r.selectedModel),
       r.selectedModel as string
     ),
     language: pick(
@@ -157,7 +173,10 @@ function checkSettings(raw: unknown): {
 }
 
 export function getSettings(): AppSettings {
-  return sanitizeSettings(getStore().get('settings'))
+  if (!cachedSettings) {
+    cachedSettings = sanitizeSettings(getStore().get('settings'))
+  }
+  return cloneSettings(cachedSettings)
 }
 
 /**
@@ -198,12 +217,15 @@ export function updateSettings(partial: Partial<AppSettings>): AppSettings {
     logger.warn('settings.service', 'Ungueltige Einstellungen verworfen', { keys: invalidKeys })
   }
   getStore().set('settings', next)
+  cachedSettings = cloneSettings(next)
   logger.info('settings.service', 'Settings updated', { keys: Object.keys(partial) })
-  return next
+  return cloneSettings(next)
 }
 
 export function resetSettings(): AppSettings {
-  getStore().set('settings', DEFAULT_SETTINGS)
+  const defaults = cloneSettings(DEFAULT_SETTINGS)
+  getStore().set('settings', defaults)
+  cachedSettings = cloneSettings(defaults)
   logger.info('settings.service', 'Settings reset to defaults')
-  return DEFAULT_SETTINGS
+  return cloneSettings(defaults)
 }

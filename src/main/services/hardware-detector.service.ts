@@ -33,7 +33,7 @@ async function runNvidiaSmi(): Promise<string | null> {
       const { stdout } = await execFileAsync(
         bin,
         ['--query-gpu=name,memory.total', '--format=csv,noheader,nounits'],
-        { encoding: 'utf8', timeout: 5000 }
+        { encoding: 'utf8', timeout: 5000, windowsHide: true }
       )
       if (stdout.trim()) return stdout.trim()
     } catch {
@@ -85,18 +85,29 @@ async function detectAmdGpu(): Promise<GpuInfo | null> {
   try {
     const { stdout } = await execFileAsync('rocm-smi', ['--showmeminfo', 'vram', '--csv'], {
       encoding: 'utf8',
-      timeout: 5000
+      timeout: 5000,
+      windowsHide: true
     })
     const output = stdout.trim()
     if (!output) return null
-    const lines = output.split('\n')
-    if (lines.length < 2) return null
-    const totalMatch = lines[1]?.match(/(\d+)/)
-    const rawBytes = totalMatch ? Number.parseInt(totalMatch[1], 10) : Number.NaN
-    if (!Number.isFinite(rawBytes) || rawBytes <= 0) return null
+    const lines = output.split(/\r?\n/).slice(1)
+    if (lines.length === 0) return null
+
+    // CSV-Format: "device,VRAM Total Memory (B),VRAM Total Used Memory (B)"
+    // z.B. "card0,17163091968,536870912" -> Spalte 1 ist Gesamtspeicher in Bytes.
+    let bestBytes = 0
+    for (const line of lines) {
+      const cols = line.split(',').map((c) => c.trim())
+      const rawBytes = Number.parseInt(cols[1] ?? '', 10)
+      if (Number.isFinite(rawBytes) && rawBytes > bestBytes) {
+        bestBytes = rawBytes
+      }
+    }
+    const vramMb = Math.round(bestBytes / (1024 * 1024))
+    if (vramMb <= 0) return null
     const gpu: GpuInfo = {
       name: 'AMD GPU',
-      vramMb: Math.round(rawBytes / (1024 * 1024)),
+      vramMb,
       vendor: 'amd',
       detectedVia: 'rocm-smi'
     }
@@ -109,6 +120,24 @@ async function detectAmdGpu(): Promise<GpuInfo | null> {
     })
     return null
   }
+}
+
+function detectAppleSiliconGpu(): GpuInfo | null {
+  if (process.platform !== 'darwin' || process.arch !== 'arm64') return null
+  // Apple Silicon nutzt Unified Memory ueber Metal; macOS erlaubt GPU-Allokationen
+  // bis ca. 75% des gesamten RAMs.
+  const totalRamMb = os.totalmem() / (1024 * 1024)
+  const vramMb = Math.round(totalRamMb * 0.75)
+  if (vramMb <= 0) return null
+  const cpuModel = os.cpus()[0]?.model?.trim() || 'Apple Silicon'
+  const gpu: GpuInfo = {
+    name: `${cpuModel} (Metal)`,
+    vramMb,
+    vendor: 'apple',
+    detectedVia: 'apple-silicon'
+  }
+  logger.info('hardware-detector', 'Apple Silicon unified GPU detected', gpu)
+  return gpu
 }
 
 /**
@@ -148,58 +177,86 @@ function classifyGpuVendor(name: string): GpuInfo['vendor'] {
 async function detectWindowsGpuViaPowerShell(): Promise<GpuInfo | null> {
   if (process.platform !== 'win32') return null
   try {
-    // Enumerate all display adapter subkeys, read qwMemorySize + DriverDesc,
-    // pick the one with the largest VRAM. WMI fallback for integrated GPUs
-    // that don't expose qwMemorySize.
+    // Alle Grafikadapter einsammeln (inkl. REG_BINARY-Konvertierung fuer aeltere
+    // Treiber), damit bei Dual-GPU-Laptops diskrete NVIDIA/AMD-Karten gegenueber
+    // einer Intel-/APU-iGPU mit grossem Shared-RAM bevorzugt werden koennen.
     const script = `
 $path = 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}'
-$gpu = Get-ChildItem $path -ErrorAction SilentlyContinue |
+$gpus = @(Get-ChildItem $path -ErrorAction SilentlyContinue |
   ForEach-Object {
     $p = Get-ItemProperty -Path $_.PSPath -ErrorAction SilentlyContinue
-    if ($p -and $p.'HardwareInformation.qwMemorySize' -and $p.DriverDesc) {
-      [PSCustomObject]@{
-        Name = $p.DriverDesc
-        VramBytes = [int64]$p.'HardwareInformation.qwMemorySize'
+    if ($p -and $p.DriverDesc) {
+      $raw = $p.'HardwareInformation.qwMemorySize'
+      if ($null -eq $raw) { $raw = $p.'HardwareInformation.MemorySize' }
+      $bytes = 0L
+      if ($raw -is [byte[]]) {
+        if ($raw.Length -ge 8) { $bytes = [System.BitConverter]::ToInt64($raw, 0) }
+        elseif ($raw.Length -ge 4) { $bytes = [int64][System.BitConverter]::ToUInt32($raw, 0) }
+      } elseif ($null -ne $raw) {
+        try { $bytes = [int64]$raw } catch { $bytes = 0L }
+      }
+      if ($bytes -gt 0) {
+        [PSCustomObject]@{
+          Name = [string]$p.DriverDesc
+          VramBytes = $bytes
+        }
       }
     }
-  } |
-  Sort-Object VramBytes -Descending |
-  Select-Object -First 1
-if ($gpu) {
-  $gpu | ConvertTo-Json -Compress
-} else {
-  # Fallback: WMI CIM (capped at 4 GB but works for integrated GPUs)
-  $wmi = Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue |
-    Sort-Object AdapterRAM -Descending |
-    Select-Object -First 1
-  if ($wmi) {
-    [PSCustomObject]@{
-      Name = $wmi.Name
-      VramBytes = [int64]$wmi.AdapterRAM
-    } | ConvertTo-Json -Compress
-  }
+  })
+if ($gpus.Count -eq 0) {
+  $gpus = @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue |
+    Where-Object { $_.AdapterRAM -gt 0 } |
+    ForEach-Object {
+      [PSCustomObject]@{
+        Name = [string]$_.Name
+        VramBytes = [int64]$_.AdapterRAM
+      }
+    })
+}
+if ($gpus.Count -gt 0) {
+  $gpus | ConvertTo-Json -Compress
 }
 `.trim()
 
     const { stdout } = await execFileAsync(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-Command', script],
-      { encoding: 'utf8', timeout: 10000 }
+      { encoding: 'utf8', timeout: 10000, windowsHide: true }
     )
     const output = stdout.trim()
 
     if (!output) return null
 
-    const parsed = JSON.parse(output) as { Name?: string; VramBytes?: number }
-    const name = parsed.Name?.trim() || 'Unknown GPU'
-    const vramBytes = Number(parsed.VramBytes ?? 0)
-    const vramMb = Math.round(vramBytes / (1024 * 1024))
-    const vendor = classifyGpuVendor(name)
+    const rawParsed = JSON.parse(output) as
+      | { Name?: string; VramBytes?: number }
+      | Array<{ Name?: string; VramBytes?: number }>
+    const entries = Array.isArray(rawParsed) ? rawParsed : [rawParsed]
 
-    const gpu: GpuInfo = { name, vramMb, vendor, detectedVia: 'windows-registry' }
+    const candidates: GpuInfo[] = []
+    for (const entry of entries) {
+      const name = entry.Name?.trim() || 'Unknown GPU'
+      const vramBytes = Number(entry.VramBytes ?? 0)
+      const vramMb = Math.round(vramBytes / (1024 * 1024))
+      if (!Number.isFinite(vramMb) || vramMb <= 0) continue
+      candidates.push({
+        name,
+        vramMb,
+        vendor: classifyGpuVendor(name),
+        detectedVia: 'windows-registry'
+      })
+    }
+    if (candidates.length === 0) return null
+
+    // Erst nach nutzbarem VRAM (diskrete NVIDIA/AMD vor iGPU/Intel), dann Roh-VRAM.
+    candidates.sort((a, b) => {
+      const diffUsable = usableVramGb(b) - usableVramGb(a)
+      if (diffUsable !== 0) return diffUsable
+      return b.vramMb - a.vramMb
+    })
+    const gpu = candidates[0]
     logger.info('hardware-detector', 'Windows registry detected GPU', {
       ...gpu,
-      vramBytes
+      gpuCount: candidates.length
     })
     return gpu
   } catch (err) {
@@ -213,19 +270,22 @@ if ($gpu) {
 
 async function detectGpu(): Promise<GpuInfo | null> {
   return (
-    (await detectNvidiaGpu()) || (await detectAmdGpu()) || (await detectWindowsGpuViaPowerShell())
+    detectAppleSiliconGpu() ||
+    (await detectNvidiaGpu()) ||
+    (await detectAmdGpu()) ||
+    (await detectWindowsGpuViaPowerShell())
   )
 }
 
 // GPU + CPU-Modell aendern sich zur Laufzeit nicht -> einmal erkennen und cachen.
-// Verhindert wiederholte (blockierende) PowerShell/Tool-Aufrufe bei jedem
-// hardware:detect bzw. Metrics-Poll.
-let cachedGpu: GpuInfo | null | undefined
-async function detectGpuCached(): Promise<GpuInfo | null> {
-  if (cachedGpu === undefined) {
-    cachedGpu = await detectGpu()
+// In-Flight-Promise mitcachen, damit parallele Starts (Wizard + Metrics-Poll)
+// nicht mehrfach PowerShell/nvidia-smi spawnen.
+let cachedGpuPromise: Promise<GpuInfo | null> | null = null
+function detectGpuCached(): Promise<GpuInfo | null> {
+  if (!cachedGpuPromise) {
+    cachedGpuPromise = detectGpu()
   }
-  return cachedGpu
+  return cachedGpuPromise
 }
 
 export async function detectHardware(): Promise<HardwareInfo> {

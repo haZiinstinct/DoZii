@@ -1,4 +1,13 @@
-import { FileText, Calendar, AlertTriangle, CheckSquare, Info, ShieldAlert } from 'lucide-react'
+import { memo, useState } from 'react'
+import {
+  FileText,
+  Calendar,
+  AlertTriangle,
+  Check,
+  CheckSquare,
+  Info,
+  ShieldAlert
+} from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { SummaryResult, ActionItem } from '@/lib/parse-analysis'
 
@@ -25,8 +34,18 @@ function priorityKey(
   return 'severity.low'
 }
 
-export function SummaryView({ result }: Props) {
+export const SummaryView = memo(function SummaryView({ result }: Props) {
   const { t } = useTranslation()
+  const [checked, setChecked] = useState<Set<number>>(() => new Set())
+
+  const toggleChecked = (idx: number): void => {
+    setChecked((prev) => {
+      const next = new Set(prev)
+      if (next.has(idx)) next.delete(idx)
+      else next.add(idx)
+      return next
+    })
+  }
   return (
     <div className="space-y-6">
       {/* Phishing warning - shown prominently at the top if detected */}
@@ -115,34 +134,59 @@ export function SummaryView({ result }: Props) {
             <CheckSquare size={12} aria-hidden="true" />
             {t('results.summary.actionItems')}
           </h3>
-          <div className="space-y-2">
-            {result.actionItems.map((item, idx) => (
-              <div
-                key={idx}
-                className="flex items-start gap-3 rounded-xl border border-brand-border bg-brand-darker/40 p-3"
-              >
-                <div className="mt-0.5 h-4 w-4 flex-shrink-0 rounded border border-brand-amber/50" />
-                <div className="flex-1">
-                  <p className="text-sm text-brand-text">{item.text}</p>
-                  <div className="mt-1 flex flex-wrap items-center gap-2">
-                    {item.priority && (
+          <ul className="space-y-2">
+            {result.actionItems.map((item, idx) => {
+              const isChecked = checked.has(idx)
+              return (
+                <li key={idx}>
+                  <button
+                    type="button"
+                    role="checkbox"
+                    aria-checked={isChecked}
+                    onClick={() => toggleChecked(idx)}
+                    className="flex w-full items-start gap-3 rounded-xl border border-brand-border bg-brand-darker/40 p-3 text-start transition-colors hover:border-brand-amber/40"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`mt-0.5 flex h-4 w-4 flex-shrink-0 items-center justify-center rounded border ${
+                        isChecked
+                          ? 'border-brand-green bg-brand-green/20 text-brand-green'
+                          : 'border-brand-amber/50'
+                      }`}
+                    >
+                      {isChecked && <Check size={12} />}
+                    </span>
+                    <span className="min-w-0 flex-1">
                       <span
-                        className={`rounded-lg border px-2 py-0.5 text-[10px] font-semibold uppercase ${priorityColor(item.priority)}`}
+                        className={`block text-sm ${
+                          isChecked ? 'text-brand-text-dim line-through' : 'text-brand-text'
+                        }`}
                       >
-                        {t(priorityKey(item.priority))}
+                        {item.text}
                       </span>
-                    )}
-                    {item.deadline && (
-                      <span className="inline-flex items-center gap-1 text-xs text-brand-text-dim">
-                        <Calendar size={10} />
-                        {item.deadline}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
+                      {(item.priority || item.deadline) && (
+                        <span className="mt-1 flex flex-wrap items-center gap-2">
+                          {item.priority && (
+                            <span
+                              className={`rounded-lg border px-2 py-0.5 text-[0.6875rem] font-semibold uppercase ${priorityColor(item.priority)}`}
+                            >
+                              {t(priorityKey(item.priority))}
+                            </span>
+                          )}
+                          {item.deadline && (
+                            <span className="inline-flex items-center gap-1 text-xs text-brand-text-dim">
+                              <Calendar size={10} aria-hidden="true" />
+                              {item.deadline}
+                            </span>
+                          )}
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
         </div>
       )}
 
@@ -165,4 +209,4 @@ export function SummaryView({ result }: Props) {
       )}
     </div>
   )
-}
+})

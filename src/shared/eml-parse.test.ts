@@ -340,4 +340,27 @@ describe('parseEml - nacktes < im HTML', () => {
     )
     expect(parsed.body).toContain('Wenn a < b und c > d gilt, zahlen Sie Preis <5 EUR.')
   })
+
+  it('dekodiert rohe Bytes mit ISO-8859-15 (€), UTF-8 QP-Umlauten, multipart/mixed und &sect;', () => {
+    const isoPart = Buffer.concat([
+      Buffer.from(
+        'Subject: Bescheid\r\nContent-Type: multipart/mixed; boundary="mix"\r\n\r\n' +
+          '--mix\r\nContent-Type: text/plain; charset=iso-8859-15\r\nContent-Transfer-Encoding: 8bit\r\n\r\n' +
+          'Betrag: 50 ',
+        'ascii'
+      ),
+      Buffer.from([0xa4]), // Euro in ISO-8859-15
+      Buffer.from(
+        '\r\n--mix\r\nContent-Type: text/calendar; charset=utf-8\r\n\r\nBEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n' +
+          '--mix\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<head><title>Hidden</title></head><p>Gem&auml;&szlig; &sect; 31 SGB II</p>\r\n' +
+          '--mix--\r\n',
+        'utf8'
+      )
+    ])
+    const parsed = parseEml(isoPart)
+    expect(parsed.body).toContain('Betrag: 50 €')
+    expect(parsed.body).toContain('Gemäß § 31 SGB II')
+    expect(parsed.body).not.toContain('VCALENDAR')
+    expect(parsed.body).not.toContain('Hidden')
+  })
 })

@@ -33,6 +33,8 @@ export function useTheme() {
   useEffect(() => {
     if (mode !== 'system') return
     const mql = window.matchMedia('(prefers-color-scheme: light)')
+    // Sofort synchronisieren, falls sich das OS-Theme waehrend dark/light geaendert hat.
+    setSystemLight(mql.matches)
     const handler = (): void => setSystemLight(mql.matches)
     mql.addEventListener('change', handler)
     return () => mql.removeEventListener('change', handler)

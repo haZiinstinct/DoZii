@@ -30,17 +30,18 @@ Der Nutzer ist eine Privatperson die ihr eigenes Zeugnis verstehen will.
 | Note | Formulierung |
 |------|-------------|
 | 1 (sehr gut) | "stets zu unserer vollsten Zufriedenheit" / "jederzeit zu unserer vollsten Zufriedenheit" / "in hervorragender Weise" |
-| 2 (gut) | "stets zu unserer vollen Zufriedenheit" / "stets gut" / "ueberdurchschnittlich" |
+| 2 (gut) | "stets zu unserer vollen Zufriedenheit" / "zu unserer vollsten Zufriedenheit" (ohne "stets") / "stets gut" / "ueberdurchschnittlich" |
 | 3 (befriedigend) | "zu unserer vollen Zufriedenheit" / "stets zu unserer Zufriedenheit" / "den Erwartungen entsprochen" |
 | 4 (ausreichend) | "zu unserer Zufriedenheit" / "entsprach den Anforderungen" |
 | 5 (mangelhaft) | "im Grossen und Ganzen zu unserer Zufriedenheit" / "bemueht" |
 | 6 (ungenuegend) | "hat sich bemueht, den Anforderungen gerecht zu werden" |
 
 **Kritische Wort-Analyse:**
-- "stets" = immer (Verstaerker)
-- "vollsten" = Superlativ (Note 1)
-- "vollen" = Komparativ (Note 2-3)
-- ohne Verstaerker = Note 3-4
+- "stets" / "jederzeit" = immer (Verstaerker)
+- "stets" + "vollsten" = Note 1
+- "vollsten" ohne "stets" ODER "stets" + "vollen" = Note 2
+- "vollen" ohne "stets" ODER "stets" ohne "vollen/vollsten" = Note 3
+- ohne Verstaerker ("zu unserer Zufriedenheit") = Note 4
 - "bemueht" = ALARM (Note 5-6)
 
 ## 1.2 Sozialverhalten

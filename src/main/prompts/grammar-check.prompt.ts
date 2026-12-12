@@ -31,7 +31,7 @@ export function buildGrammarPrompt(text: string, language: string): PromptPair {
 
 ## Eszett / ss
 - ss nach kurzem Vokal: Kuss, Riss, muss
-- ss/ss (bzw. "ss" in CH) nach langem Vokal/Diphthong: Strasse, weiss, gross, heiss
+- ß (Eszett; in der Schweiz "ss") nach langem Vokal/Diphthong: Straße, weiß, groß, heiß
 - **Achtung**: "dass" (Konjunktion) vs. "das" (Artikel/Pronomen)
 
 ## Kommasetzung (Pflicht-Kommas)
@@ -134,13 +134,13 @@ Korrektur:
 - Regel: Vor dem Nebensatz mit "weil" steht immer ein Komma (Duden K110).
 
 **Beispiel 2** (das/dass):
-Text: "Ich weiss das er kommt."
+Text: "Ich weiß das er kommt."
 Korrektur:
 - Kategorie: das/dass
 - Schwere: hoch
-- Original: "Ich weiss das er kommt"
-- Korrektur: "Ich weiss, dass er kommt"
-- Kontext: "Ich weiss das er kommt."
+- Original: "Ich weiß das er kommt"
+- Korrektur: "Ich weiß, dass er kommt"
+- Kontext: "Ich weiß das er kommt."
 - Regel: "dass" als Konjunktion leitet einen Nebensatz ein, nicht "das" (Artikel/Pronomen).
 
 **Beispiel 3** (NICHT korrigieren - optionales Komma):

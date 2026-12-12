@@ -4,10 +4,15 @@ import { logger } from './logger.service'
 import { stripThinking } from '@shared/strip-thinking'
 import { getSettings } from './settings.service'
 import { abortAllRuns, currentRun, type StreamRun } from './stream-run'
+import { clearContextWindowCache } from './context-window.service'
 
 export const DEFAULT_OLLAMA_URL = 'http://localhost:11434'
 
+/** Zeitlimit fuer kurze Steuer-Abfragen (list/ps/show/delete), damit haengendes Ollama nie blockiert. */
+const CONTROL_TIMEOUT_MS = 8_000
+
 let client: Ollama | null = null
+let controlClient: Ollama | null = null
 /** Host, mit dem `client` erzeugt wurde - aendert der Nutzer die URL, wird neu verbunden. */
 let clientHost = ''
 
@@ -53,14 +58,38 @@ export function getOllamaUrl(): string {
  * laufen lassen, denn jeder Ollama-Aufruf der App laeuft ueber diesen Client:
  * faellt er aus, ist nicht der CPU-Pfad kaputt, sondern die ganze App.
  */
-function getClient(): Ollama {
+function ensureClientsForCurrentHost(): void {
   const host = getOllamaUrl()
-  if (!client || clientHost !== host) {
-    client = new Ollama({ host, fetch: net.fetch as unknown as typeof fetch })
-    clientHost = host
-    logger.info('ollama-client', 'Ollama-Client verbunden', { host })
+  if (client && controlClient && clientHost === host) return
+
+  if (client && clientHost && clientHost !== host) {
+    logger.info('ollama-client', 'Ollama-URL geaendert, breche laufende Streams ab', { host })
+    abortAllRuns()
+    client.abort()
+    clearContextWindowCache()
+    resetLoadedModelCache()
   }
-  return client
+
+  client = new Ollama({ host, fetch: net.fetch as unknown as typeof fetch })
+  const controlFetch = (input: string | Request, init?: RequestInit): Promise<Response> => {
+    const timeout = AbortSignal.timeout(CONTROL_TIMEOUT_MS)
+    const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout
+    return net.fetch(input, { ...init, signal })
+  }
+  controlClient = new Ollama({ host, fetch: controlFetch as unknown as typeof fetch })
+  clientHost = host
+  logger.info('ollama-client', 'Ollama-Client verbunden', { host })
+}
+
+function getClient(): Ollama {
+  ensureClientsForCurrentHost()
+  return client!
+}
+
+/** Kurze Steuer-Abfragen (list, ps, show, delete) mit 8s-Timeout statt endlos. */
+function getControlClient(): Ollama {
+  ensureClientsForCurrentHost()
+  return controlClient!
 }
 
 /** Je Lauf ein eigener Client, dessen fetch das Abbruchsignal des Laufs traegt. */
@@ -104,17 +133,83 @@ export function abortAllStreams(): void {
 // ============================================================================
 
 let activeStreamCount = 0
+let foregroundStreamCount = 0
+const idleForegroundWaiters = new Set<() => void>()
+
+/** Merkt sich das zuletzt geladene (Modell, num_ctx), um unnoetige KV-Cache-Reloads zu vermeiden. */
+const WARM_REUSE_TTL_MS = 3 * 60 * 1000
+const MAX_BACKGROUND_REUSE_CTX = 16_384
+let lastLoadedModel: string | null = null
+let lastLoadedNumCtx: number | undefined
+let lastLoadedAt = 0
+
+function recordLoadedContext(model: string, numCtx: number | undefined): void {
+  lastLoadedModel = model
+  if (numCtx !== undefined) lastLoadedNumCtx = numCtx
+  lastLoadedAt = Date.now()
+}
+
+function resetLoadedModelCache(model?: string): void {
+  if (!model || lastLoadedModel === model) {
+    lastLoadedModel = null
+    lastLoadedNumCtx = undefined
+    lastLoadedAt = 0
+  }
+}
+
+/**
+ * Waehlt fuer Hintergrund-Aufgaben (Ersteindruck, Fristensuche) dasselbe
+ * Kontextfenster wie fuer die aktuelle Analyse (mind. `minNumCtx`, gedeckelt
+ * auf 16K), damit Ollama das Modell nicht wegen eines kleineren `num_ctx`
+ * (z.B. 2048 vs 8192/12288) aus dem VRAM wirft und 15s neu laedt.
+ */
+export function getPreferredBackgroundNumCtx(model: string, minNumCtx: number): number {
+  if (
+    lastLoadedModel === model &&
+    lastLoadedNumCtx !== undefined &&
+    Date.now() - lastLoadedAt < WARM_REUSE_TTL_MS
+  ) {
+    return Math.min(MAX_BACKGROUND_REUSE_CTX, Math.max(minNumCtx, lastLoadedNumCtx))
+  }
+  return minNumCtx
+}
 
 export function getActiveStreamCount(): number {
   return activeStreamCount
 }
 
-function incrementActiveStreams(): void {
-  activeStreamCount++
+export function hasForegroundStreams(): boolean {
+  return foregroundStreamCount > 0
 }
 
-function decrementActiveStreams(): void {
+/** Wartet, bis alle interaktiven Analyse-/Chat-Streams beendet sind. */
+export function waitForIdleForegroundStreams(timeoutMs = 120_000): Promise<void> {
+  if (foregroundStreamCount === 0) return Promise.resolve()
+  return new Promise((resolve) => {
+    const done = (): void => {
+      clearTimeout(timer)
+      idleForegroundWaiters.delete(done)
+      resolve()
+    }
+    const timer = setTimeout(done, timeoutMs)
+    timer.unref()
+    idleForegroundWaiters.add(done)
+  })
+}
+
+function incrementActiveStreams(foreground = true): void {
+  activeStreamCount++
+  if (foreground) foregroundStreamCount++
+}
+
+function decrementActiveStreams(foreground = true): void {
   activeStreamCount = Math.max(0, activeStreamCount - 1)
+  if (foreground) {
+    foregroundStreamCount = Math.max(0, foregroundStreamCount - 1)
+    if (foregroundStreamCount === 0 && idleForegroundWaiters.size > 0) {
+      for (const wake of [...idleForegroundWaiters]) wake()
+    }
+  }
 }
 
 /**
@@ -123,12 +218,11 @@ function decrementActiveStreams(): void {
  * echten Fehler unterscheiden muss.
  */
 export function isAbortError(err: unknown): boolean {
+  if (currentRun()?.controller.signal.aborted) return true
   if (!(err instanceof Error)) return false
   return (
     err.name === 'AbortError' ||
-    err.message.includes('abort') ||
-    err.message.includes('aborted') ||
-    err.message.includes('The operation was aborted')
+    /\b(?:the operation was aborted|request aborted)\b/i.test(err.message)
   )
 }
 
@@ -171,7 +265,7 @@ function extractErrorMeta(err: unknown): Record<string, unknown> {
 
 export async function checkOllamaStatus(): Promise<{ connected: boolean; error?: string }> {
   try {
-    const ollama = getClient()
+    const ollama = getControlClient()
     await ollama.list()
     return { connected: true }
   } catch (err) {
@@ -188,7 +282,7 @@ export async function checkOllamaStatus(): Promise<{ connected: boolean; error?:
  * zweite Client-Instanz entsteht.
  */
 export async function showModel(model: string): Promise<unknown> {
-  const ollama = getClient()
+  const ollama = getControlClient()
   return ollama.show({ model })
 }
 
@@ -204,6 +298,7 @@ export async function chatOnce(options: {
   temperature?: number
   numCtx?: number
   numPredict?: number
+  background?: boolean
 }): Promise<string> {
   const ollama = getRunClient()
   const modelOptions: Record<string, number> = {}
@@ -211,7 +306,8 @@ export async function chatOnce(options: {
   if (options.numCtx !== undefined) modelOptions.num_ctx = options.numCtx
   if (options.numPredict !== undefined) modelOptions.num_predict = options.numPredict
 
-  incrementActiveStreams()
+  const isForeground = !options.background
+  incrementActiveStreams(isForeground)
   try {
     /*
      * Gestreamt, obwohl der Aufrufer nur den fertigen Text will: so laeuft
@@ -223,8 +319,8 @@ export async function chatOnce(options: {
      * Minuten. Dagegen hilft nur der Netzwerk-Stack von Electron; siehe
      * getClient().
      */
-    const stream = await withTransientRetry('chatOnce', () =>
-      ollama.chat({
+    return await withTransientRetry('chatOnce', async () => {
+      const stream = await ollama.chat({
         model: options.model,
         messages: [
           { role: 'system', content: options.system },
@@ -234,21 +330,22 @@ export async function chatOnce(options: {
         think: false,
         options: modelOptions
       })
-    )
-    const parts: string[] = []
-    for await (const chunk of stream) {
-      const text = chunk.message?.content
-      if (text) parts.push(text)
-    }
-    return stripThinking(parts.join(''))
+      const parts: string[] = []
+      for await (const chunk of stream) {
+        const text = chunk.message?.content
+        if (text) parts.push(text)
+      }
+      recordLoadedContext(options.model, options.numCtx)
+      return stripThinking(parts.join(''))
+    })
   } finally {
-    decrementActiveStreams()
+    decrementActiveStreams(isForeground)
   }
 }
 
 export async function listModels(): Promise<{ name: string; size: number; modifiedAt: string }[]> {
   try {
-    const ollama = getClient()
+    const ollama = getControlClient()
     const response = await ollama.list()
     return response.models.map((m) => ({
       name: m.name,
@@ -280,7 +377,7 @@ export interface LoadedModelRaw {
  */
 export async function listLoadedModels(): Promise<LoadedModelRaw[]> {
   try {
-    const ollama = getClient()
+    const ollama = getControlClient()
     const response = await ollama.ps()
     return response.models.map((m) => ({
       name: m.name,
@@ -301,9 +398,11 @@ export async function listLoadedModels(): Promise<LoadedModelRaw[]> {
  */
 export async function deleteModel(name: string): Promise<void> {
   logger.info('ollama-client', 'Deleting model', { name })
-  const ollama = getClient()
+  const ollama = getControlClient()
   try {
     await ollama.delete({ model: name })
+    clearContextWindowCache(name)
+    resetLoadedModelCache(name)
     logger.info('ollama-client', 'Model deleted', { name })
   } catch (err) {
     logger.error('ollama-client', 'Model delete failed', {
@@ -328,6 +427,7 @@ export async function pullModel(name: string, win: BrowserWindow): Promise<void>
         })
       }
     }
+    clearContextWindowCache(name)
     logger.info('ollama-client', 'Model pulled', { name })
   } catch (err) {
     logger.error('ollama-client', 'Model pull failed', {
@@ -343,28 +443,45 @@ export async function pullModel(name: string, win: BrowserWindow): Promise<void>
 // ============================================================================
 
 /**
- * Warm up a model by sending a tiny non-streaming generate request.
- * This forces Ollama to load the model into memory synchronously, so the
- * subsequent stream request doesn't race with the cold load. Non-fatal:
- * if warmup fails, the main request will still run (and retry if needed).
+ * Warm up a model with the target `numCtx` so Ollama allocates the right KV
+ * cache once instead of loading with default 2048/4096 and immediately
+ * reloading for the real request.
+ * Non-fatal on transient errors; rethrows AbortError so Stop works during load.
  */
-export async function warmupModel(model: string): Promise<void> {
+export async function warmupModel(model: string, numCtx?: number): Promise<void> {
+  // Modell + Kontextfenster gerade eben aktiv genutzt -> kein Dummy-Call noetig.
+  if (
+    lastLoadedModel === model &&
+    lastLoadedNumCtx === numCtx &&
+    Date.now() - lastLoadedAt < WARM_REUSE_TTL_MS
+  ) {
+    return
+  }
   const ollama = getRunClient()
+  const options: Record<string, number> = { num_predict: 1 }
+  if (numCtx !== undefined) options.num_ctx = numCtx
+  incrementActiveStreams(true)
   try {
-    logger.info('ollama-client', 'Warming up model', { model })
+    logger.info('ollama-client', 'Warming up model', { model, numCtx })
     await ollama.generate({
       model,
       prompt: 'hi',
       stream: false,
-      options: { num_predict: 1 }
+      think: false,
+      options
     })
+    recordLoadedContext(model, numCtx)
     logger.info('ollama-client', 'Model warmed up', { model })
   } catch (err) {
+    resetLoadedModelCache(model)
+    if (isAbortError(err)) throw err
     logger.warn('ollama-client', 'Warmup failed (non-fatal)', {
       model,
       ...extractErrorMeta(err)
     })
     // Non-fatal: main request will retry on its own if needed
+  } finally {
+    decrementActiveStreams(true)
   }
 }
 
@@ -387,12 +504,35 @@ export interface StreamOptions {
   numCtx?: number
 }
 
+function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(
+      Object.assign(new Error('The operation was aborted'), { name: 'AbortError' })
+    )
+  }
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    const onAbort = (): void => {
+      clearTimeout(timer)
+      reject(Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }))
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
 /**
  * Execute a stream function with one retry on transient fetch errors.
- * The stream function receives a callback that should be invoked BEFORE any
- * partial text is emitted - this lets the retry reset any accumulated state.
+ * Invokes `onBeforeRetry` before the second attempt so callers can reset
+ * already-emitted UI buffers instead of duplicating streamed text.
  */
-async function withTransientRetry<T>(label: string, run: () => Promise<T>): Promise<T> {
+async function withTransientRetry<T>(
+  label: string,
+  run: () => Promise<T>,
+  onBeforeRetry?: () => void
+): Promise<T> {
   try {
     return await run()
   } catch (err) {
@@ -401,7 +541,8 @@ async function withTransientRetry<T>(label: string, run: () => Promise<T>): Prom
     logger.warn('ollama-client', `${label}: transient fetch failure, retrying once after 2s`, {
       ...extractErrorMeta(err)
     })
-    await new Promise((r) => setTimeout(r, 2000))
+    await abortableDelay(2000, currentRun()?.controller.signal)
+    onBeforeRetry?.()
     return await run()
   }
 }
@@ -413,14 +554,22 @@ async function withTransientRetry<T>(label: string, run: () => Promise<T>): Prom
 const STREAM_FLUSH_MS = 90
 const STREAM_FLUSH_CHARS = 1024
 
+function resetChannelFor(chunkChannel: string): string {
+  return chunkChannel.endsWith(':chunk')
+    ? chunkChannel.replace(/:chunk$/, ':reset')
+    : `${chunkChannel}:reset`
+}
+
 async function consumeStream(
   stream: AsyncIterable<{ message?: { content?: string } }>,
   win: BrowserWindow,
-  channel: string
+  channel: string,
+  onEmitted?: () => void
 ): Promise<StreamResult> {
   const chunks: string[] = []
   let pending = ''
   let lastFlush = Date.now()
+  let emitted = false
   // Der Renderer verwirft Chunks fremder Laeufe - ohne ID landeten nach einem
   // Moduswechsel die Reste der alten Analyse in der neuen.
   const runId = currentRun()?.id
@@ -428,6 +577,10 @@ async function consumeStream(
   const flush = (): void => {
     if (pending && !win.isDestroyed()) {
       win.webContents.send(channel, pending, runId)
+      if (!emitted) {
+        emitted = true
+        onEmitted?.()
+      }
     }
     pending = ''
   }
@@ -475,39 +628,54 @@ export async function streamChat(options: StreamOptions): Promise<StreamResult> 
   if (temperature !== undefined) chatOptions.temperature = temperature
   if (numCtx !== undefined) chatOptions.num_ctx = numCtx
 
+  const runId = currentRun()?.id
+  let emittedAny = false
+
   incrementActiveStreams()
   try {
-    return await withTransientRetry('streamChat', async () => {
-      try {
-        const stream = await ollama.chat({
-          model,
-          messages: [
-            { role: 'system', content: system },
-            { role: 'user', content: prompt }
-          ],
-          stream: true,
-          think: false,
-          options: Object.keys(chatOptions).length > 0 ? chatOptions : undefined
-        })
+    return await withTransientRetry(
+      'streamChat',
+      async () => {
+        try {
+          const stream = await ollama.chat({
+            model,
+            messages: [
+              { role: 'system', content: system },
+              { role: 'user', content: prompt }
+            ],
+            stream: true,
+            think: false,
+            options: Object.keys(chatOptions).length > 0 ? chatOptions : undefined
+          })
 
-        const result = await consumeStream(stream, win, channel)
-        logger.info('ollama-client', 'Chat stream completed', {
-          responseLength: result.text.length,
-          aborted: result.aborted
-        })
-        return result
-      } catch (err) {
-        if (isAbortError(err)) {
-          logger.info('ollama-client', 'Chat stream aborted by user')
-          return { text: '', aborted: true }
+          const result = await consumeStream(stream, win, channel, () => {
+            emittedAny = true
+          })
+          recordLoadedContext(model, numCtx)
+          logger.info('ollama-client', 'Chat stream completed', {
+            responseLength: result.text.length,
+            aborted: result.aborted
+          })
+          return result
+        } catch (err) {
+          if (isAbortError(err)) {
+            logger.info('ollama-client', 'Chat stream aborted by user')
+            return { text: '', aborted: true }
+          }
+          logger.error('ollama-client', 'Chat stream failed', {
+            model,
+            ...extractErrorMeta(err)
+          })
+          throw err
         }
-        logger.error('ollama-client', 'Chat stream failed', {
-          model,
-          ...extractErrorMeta(err)
-        })
-        throw err
+      },
+      () => {
+        if (emittedAny && !win.isDestroyed()) {
+          win.webContents.send(resetChannelFor(channel), undefined, runId)
+        }
+        emittedAny = false
       }
-    })
+    )
   } finally {
     decrementActiveStreams()
   }
@@ -543,36 +711,51 @@ export async function streamConversation(
   if (temperature !== undefined) chatOptions.temperature = temperature
   if (numCtx !== undefined) chatOptions.num_ctx = numCtx
 
+  const runId = currentRun()?.id
+  let emittedAny = false
+
   incrementActiveStreams()
   try {
-    return await withTransientRetry('streamConversation', async () => {
-      try {
-        const stream = await ollama.chat({
-          model,
-          messages,
-          stream: true,
-          think: false,
-          options: Object.keys(chatOptions).length > 0 ? chatOptions : undefined
-        })
+    return await withTransientRetry(
+      'streamConversation',
+      async () => {
+        try {
+          const stream = await ollama.chat({
+            model,
+            messages,
+            stream: true,
+            think: false,
+            options: Object.keys(chatOptions).length > 0 ? chatOptions : undefined
+          })
 
-        const result = await consumeStream(stream, win, channel)
-        logger.info('ollama-client', 'Conversation stream completed', {
-          responseLength: result.text.length,
-          aborted: result.aborted
-        })
-        return result
-      } catch (err) {
-        if (isAbortError(err)) {
-          logger.info('ollama-client', 'Conversation stream aborted by user')
-          return { text: '', aborted: true }
+          const result = await consumeStream(stream, win, channel, () => {
+            emittedAny = true
+          })
+          recordLoadedContext(model, numCtx)
+          logger.info('ollama-client', 'Conversation stream completed', {
+            responseLength: result.text.length,
+            aborted: result.aborted
+          })
+          return result
+        } catch (err) {
+          if (isAbortError(err)) {
+            logger.info('ollama-client', 'Conversation stream aborted by user')
+            return { text: '', aborted: true }
+          }
+          logger.error('ollama-client', 'Conversation stream failed', {
+            model,
+            ...extractErrorMeta(err)
+          })
+          throw err
         }
-        logger.error('ollama-client', 'Conversation stream failed', {
-          model,
-          ...extractErrorMeta(err)
-        })
-        throw err
+      },
+      () => {
+        if (emittedAny && !win.isDestroyed()) {
+          win.webContents.send(resetChannelFor(channel), undefined, runId)
+        }
+        emittedAny = false
       }
-    })
+    )
   } finally {
     decrementActiveStreams()
   }

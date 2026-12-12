@@ -21,6 +21,12 @@ export type ShowFn = (model: string) => Promise<unknown>
  */
 const cache = new Map<string, number | null>()
 
+/** Cache leeren (z.B. nach Ollama-URL-Wechsel oder Modell-Loeschung/-Update). */
+export function clearContextWindowCache(model?: string): void {
+  if (model) cache.delete(model)
+  else cache.clear()
+}
+
 /** Map oder Plain-Object: das SDK typisiert model_info als Map, JSON liefert ein Objekt. */
 function toEntries(value: unknown): [string, unknown][] {
   if (value instanceof Map) return [...value.entries()]

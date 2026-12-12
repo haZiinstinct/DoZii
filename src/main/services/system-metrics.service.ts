@@ -50,21 +50,15 @@ function sampleCpuLoad(): number {
 // We capture the detected GPU's total VRAM once so we can compute VRAM %.
 // The hardware detector is called lazily to avoid circular init issues.
 
-let gpuVramTotalMb = -1 // -1 = not yet detected; 0 = no GPU; >0 = detected
+let gpuVramPromise: Promise<number> | null = null
 
-async function getGpuVramTotalMb(): Promise<number> {
-  if (gpuVramTotalMb < 0) {
-    try {
-      const hw = await detectHardware()
-      // Gleiche Regel wie bei der Einstufung: nur beschleunigte Karten
-      // zaehlen. Sonst zeigt ein Buero-Laptop eine VRAM-Leiste an, die nie
-      // ausschlaegt, weil das Modell in Wahrheit auf der CPU laeuft.
-      gpuVramTotalMb = Math.round(usableVramGb(hw.gpu) * 1024)
-    } catch {
-      gpuVramTotalMb = 0
-    }
+function getGpuVramTotalMb(): Promise<number> {
+  if (!gpuVramPromise) {
+    gpuVramPromise = detectHardware()
+      .then((hw) => Math.round(usableVramGb(hw.gpu) * 1024))
+      .catch(() => 0)
   }
-  return gpuVramTotalMb
+  return gpuVramPromise
 }
 
 // ============================================================================
@@ -100,7 +94,17 @@ function classifyLoadedModel(raw: LoadedModelRaw, totalVramMb: number): LoadedMo
 // Public API
 // ============================================================================
 
-export async function getSystemMetrics(): Promise<SystemMetrics> {
+let pendingMetrics: Promise<SystemMetrics> | null = null
+
+export function getSystemMetrics(): Promise<SystemMetrics> {
+  if (pendingMetrics) return pendingMetrics
+  pendingMetrics = collectSystemMetrics().finally(() => {
+    pendingMetrics = null
+  })
+  return pendingMetrics
+}
+
+async function collectSystemMetrics(): Promise<SystemMetrics> {
   const cpuLoadPercent = sampleCpuLoad()
 
   const totalMem = os.totalmem()

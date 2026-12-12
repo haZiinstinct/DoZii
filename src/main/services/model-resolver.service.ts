@@ -69,7 +69,7 @@ export async function resolveActiveModel(): Promise<ModelResolution> {
     return {
       kind: 'no-models-installed',
       message:
-        'Kein Modell installiert. Bitte in den Einstellungen ein Modell herunterladen (z.B. llama3.1:8b).'
+        'Kein Modell installiert. Bitte in den Einstellungen ein Modell herunterladen (z.B. qwen3:4b oder gemma4:12b).'
     }
   }
 

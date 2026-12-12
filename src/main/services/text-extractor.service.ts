@@ -75,7 +75,10 @@ export async function extractPlainText(filePath: string): Promise<TextExtractRes
  */
 export async function extractEml(filePath: string): Promise<TextExtractResult> {
   const buf = await readTextFile(filePath)
-  const parsed = parseEml(decodeBuffer(buf))
+  // Rohe Bytes an parseEml uebergeben, damit jeder MIME-Teil mit seinem
+  // eigenen Content-Type-Charset dekodiert wird statt die gesamte Datei
+  // vorab zu raten (verhindert Mojibake bei gemischten Charsets/Anhaengen).
+  const parsed = parseEml(buf)
   const text = parsed.body.trim()
   if (text === '') {
     throw new Error(

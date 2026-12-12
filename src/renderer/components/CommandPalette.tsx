@@ -49,8 +49,8 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
     setQuery('')
     setDocs([])
     setSelectedIndex(0)
-    // Focus input after render
-    setTimeout(() => inputRef.current?.focus(), 0)
+    const focusTimer = setTimeout(() => inputRef.current?.focus(), 0)
+    return () => clearTimeout(focusTimer)
   }, [open])
 
   // Modaler Dialog: Tab bleibt im Dialog (einziges Fokusziel ist das
@@ -141,15 +141,17 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
 
   const documentItems = useMemo<CommandItem[]>(() => {
     if (!query.trim()) return []
-    return docs.slice(0, 15).map((d) => ({
-      id: `doc-${d.id}`,
-      label: d.filename,
-      hint: `${d.wordCount ?? 0} ${t('common.words')} · ${
-        d.detectedLanguage === 'de' ? 'DE' : d.detectedLanguage === 'en' ? 'EN' : ''
-      }`,
-      icon: <FileText size={16} aria-hidden="true" />,
-      action: () => navigate(`/document/${d.id}`)
-    }))
+    return docs.slice(0, 15).map((d) => {
+      const langTag = d.detectedLanguage === 'de' ? 'DE' : d.detectedLanguage === 'en' ? 'EN' : null
+      const wordLabel = `${d.wordCount ?? 0} ${t('common.words')}`
+      return {
+        id: `doc-${d.id}`,
+        label: d.filename,
+        hint: langTag ? `${wordLabel} · ${langTag}` : wordLabel,
+        icon: <FileText size={16} aria-hidden="true" />,
+        action: () => navigate(`/document/${d.id}`)
+      }
+    })
   }, [docs, query, navigate, t])
 
   const allItems = useMemo(() => {
@@ -162,10 +164,19 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
     return [...filteredNav, ...documentItems]
   }, [query, navigationItems, documentItems])
 
-  // Reset selection when items change
+  // Reset selection when items identity changes (not just length!)
+  const itemsSignature = useMemo(() => allItems.map((i) => i.id).join('|'), [allItems])
   useEffect(() => {
     setSelectedIndex(0)
-  }, [allItems.length])
+  }, [itemsSignature])
+
+  // Scroll active item into view on keyboard navigation
+  useEffect(() => {
+    if (!open) return
+    const item = allItems[selectedIndex]
+    if (!item) return
+    document.getElementById(`cmd-item-${item.id}`)?.scrollIntoView({ block: 'nearest' })
+  }, [open, allItems, selectedIndex])
 
   const runSelected = useCallback(() => {
     const item = allItems[selectedIndex]
@@ -180,6 +191,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
       // Escape behandelt der Dialog-Listener oben.
       if (e.key === 'ArrowDown') {
         e.preventDefault()
+        if (allItems.length === 0) return
         setSelectedIndex((i) => Math.min(i + 1, allItems.length - 1))
       } else if (e.key === 'ArrowUp') {
         e.preventDefault()
@@ -225,7 +237,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
             aria-autocomplete="list"
             className="flex-1 bg-transparent text-sm text-brand-text placeholder:text-brand-text-dim focus:outline-none"
           />
-          <kbd className="hidden rounded border border-brand-border bg-brand-darker px-2 py-0.5 font-mono text-[10px] text-brand-text-dim sm:inline-block">
+          <kbd className="hidden rounded border border-brand-border bg-brand-darker px-2 py-0.5 font-mono text-[0.6875rem] text-brand-text-dim sm:inline-block">
             Esc
           </kbd>
         </div>
@@ -276,7 +288,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
           )}
         </div>
 
-        <div className="flex items-center gap-4 border-t border-brand-border px-4 py-2 text-[10px] text-brand-text-dim">
+        <div className="flex items-center gap-4 border-t border-brand-border px-4 py-2 text-[0.6875rem] text-brand-text-dim">
           <span className="flex items-center gap-1">
             <kbd className="rounded border border-brand-border bg-brand-darker px-1.5 py-0.5 font-mono">
               ↑↓

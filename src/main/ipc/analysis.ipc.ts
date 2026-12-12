@@ -36,7 +36,7 @@ export function registerAnalysisIpc(): void {
 
       // Jedes Event traegt die Lauf-ID; der Renderer verwirft fremde.
       if (!isValidId(runId)) {
-        logger.warn('analysis.ipc', 'Analysis request without valid run id rejected', { docId })
+        logger.warn('analysis.ipc', 'Analysis request without valid run id rejected')
         win.webContents.send('analysis:error', 'Ungültige Analyse-Anfrage')
         return null
       }
@@ -45,7 +45,7 @@ export function registerAnalysisIpc(): void {
       }
 
       if (!isValidId(docId) || !isValidAnalysisMode(mode)) {
-        logger.warn('analysis.ipc', 'Invalid analysis request rejected', { docId, mode })
+        logger.warn('analysis.ipc', 'Invalid analysis request rejected')
         send('analysis:error', 'Ungültige Analyse-Anfrage')
         return null
       }
@@ -61,24 +61,24 @@ export function registerAnalysisIpc(): void {
         return null
       }
 
-      // Resolve active model with precise error messages
-      const resolution = await resolveActiveModel()
-      if (resolution.kind !== 'ok') {
-        logger.warn('analysis.ipc', 'Cannot run analysis: ' + resolution.kind, {
-          docId,
-          mode
-        })
-        send('analysis:error', resolution.message)
-        return null
-      }
-      const model = resolution.model
-
-      logger.info('analysis.ipc', 'Running analysis', { docId, mode, model })
-
+      // Lauf FRUEH registrieren, damit "Stopp" auch schon greift, waehrend
+      // resolveActiveModel() noch auf Ollama wartet.
       try {
-        const result = await withRun('analysis', runId, () =>
-          runAnalysis(docId, mode, win, model, userQuestion, extra)
-        )
+        const result = await withRun('analysis', runId, async () => {
+          const resolution = await resolveActiveModel()
+          if (resolution.kind !== 'ok') {
+            logger.warn('analysis.ipc', 'Cannot run analysis: ' + resolution.kind, {
+              docId,
+              mode
+            })
+            send('analysis:error', resolution.message)
+            return null
+          }
+          const model = resolution.model
+          logger.info('analysis.ipc', 'Running analysis', { docId, mode, model })
+          return runAnalysis(docId, mode, win, model, userQuestion, extra)
+        })
+        if (!result) return null
         logger.info('analysis.ipc', 'Analysis completed', {
           docId,
           mode,

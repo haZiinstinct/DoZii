@@ -72,18 +72,8 @@ export function UploadPage() {
   const pollWakeRef = useRef<(() => void) | null>(null)
 
   const busy = importing || waitingImpression
-
-  // Global drop protection: prevent browser from navigating to dropped files
-  // when the user misses the drop zone.
-  useEffect(() => {
-    const prevent = (e: DragEvent) => e.preventDefault()
-    window.addEventListener('dragover', prevent)
-    window.addEventListener('drop', prevent)
-    return () => {
-      window.removeEventListener('dragover', prevent)
-      window.removeEventListener('drop', prevent)
-    }
-  }, [])
+  const shortcutLabel =
+    typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform) ? '⌘ + K' : 'Ctrl + K'
 
   // Fortschritt der Texterkennung waehrend eines laufenden Imports.
   useEffect(() => {
@@ -187,6 +177,7 @@ export function UploadPage() {
       const errors: string[] = []
 
       for (const path of filePaths) {
+        if (cancelledRef.current) break
         try {
           const doc = await window.api.documents.import(path)
           results.push({
@@ -200,6 +191,7 @@ export function UploadPage() {
         }
       }
 
+      if (cancelledRef.current) return
       setImported((prev) => [...prev, ...results])
       setImporting(false)
       setOcrProgress(null)
@@ -219,9 +211,13 @@ export function UploadPage() {
   const handleClick = async () => {
     if (busy) return
     setErrorList([])
-    const paths = await window.api.documents.openDialog()
-    if (paths.length > 0) {
-      await handleImport(paths)
+    try {
+      const paths = await window.api.documents.openDialog()
+      if (paths.length > 0) {
+        await handleImport(paths)
+      }
+    } catch (err) {
+      setErrorList([err instanceof Error ? err.message : t('upload.importFailed')])
     }
   }
 
@@ -229,18 +225,25 @@ export function UploadPage() {
     e.stopPropagation()
     if (busy) return
     setErrorList([])
-    const paths = await window.api.documents.openDirectoryDialog()
-    if (paths.length === 0) {
-      setErrorList([t('upload.errNoFolderFiles')])
-      return
+    try {
+      const paths = await window.api.documents.openDirectoryDialog()
+      // null = Nutzer hat den Dialog abgebrochen -> keine Fehlermeldung.
+      if (paths === null) return
+      if (paths.length === 0) {
+        setErrorList([t('upload.errNoFolderFiles')])
+        return
+      }
+      await handleImport(paths)
+    } catch (err) {
+      setErrorList([err instanceof Error ? err.message : t('upload.importFailed')])
     }
-    await handleImport(paths)
   }
 
   const handleDrop = async (e: React.DragEvent) => {
     e.preventDefault()
     e.stopPropagation()
     setDragging(false)
+    if (busy) return
     setErrorList([])
 
     const files = Array.from(e.dataTransfer.files)
@@ -327,7 +330,7 @@ export function UploadPage() {
         onDragOver={(e) => {
           e.preventDefault()
           e.stopPropagation()
-          setDragging(true)
+          if (!busy) setDragging(true)
         }}
         onDragLeave={(e) => {
           e.preventDefault()
@@ -359,16 +362,17 @@ export function UploadPage() {
             <div className="mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-2xl bg-brand-cyan/10 text-brand-cyan transition-colors group-hover:bg-brand-cyan/20">
               <Upload size={28} aria-hidden="true" />
             </div>
-            <h2 className="mb-2 text-xl font-semibold text-brand-text-bright">
+            <h1 className="mb-2 text-xl font-semibold text-brand-text-bright">
               {t('upload.title')}
-            </h2>
+            </h1>
             <p className="mb-6 text-sm text-brand-text-dim">{t('upload.subtitle')}</p>
-            <div className="mb-4 flex justify-center gap-3">
+            <div className="mb-4 flex flex-wrap justify-center gap-2">
               {[
                 { icon: FileText, label: 'PDF' },
                 { icon: FileText, label: 'DOCX' },
                 { icon: FileSpreadsheet, label: 'XLSX' },
-                { icon: Image, label: 'JPG/PNG' }
+                { icon: Image, label: 'JPG/PNG' },
+                { icon: FileText, label: 'TXT/MD/EML' }
               ].map(({ icon: Icon, label }) => (
                 <span
                   key={label}
@@ -505,15 +509,18 @@ export function UploadPage() {
 
       {/* Keyboard hint */}
       <p className="text-xs text-brand-text-dim">
-        <kbd className="rounded border border-brand-border bg-brand-card/50 px-1.5 py-0.5 font-mono text-[10px]">
-          Ctrl + K
+        <kbd className="rounded border border-brand-border bg-brand-card/50 px-1.5 py-0.5 font-mono text-[0.6875rem]">
+          {shortcutLabel}
         </kbd>{' '}
         {t('upload.searchHintSuffix')}
       </p>
 
       {/* Error display: eine Zeile pro fehlgeschlagener Datei */}
       {errorList.length > 0 && (
-        <div className="flex w-full max-w-2xl items-start gap-3 rounded-xl border border-brand-red/30 bg-brand-red/5 p-4">
+        <div
+          role="alert"
+          className="flex w-full max-w-2xl items-start gap-3 rounded-xl border border-brand-red/30 bg-brand-red/5 p-4"
+        >
           <AlertCircle
             size={16}
             className="mt-0.5 flex-shrink-0 text-brand-red"

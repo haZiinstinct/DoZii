@@ -17,7 +17,7 @@ export function friendlyError(raw: string): string {
       '• Der Prompt (besonders Arbeitszeugnis-Decoder) zu lang für das Modell ist\n' +
       '• Andere Programme viel Speicher belegen\n\n' +
       'Lösungen:\n' +
-      '• Wähle ein kleineres Modell (z.B. qwen2.5:3b für CPU oder qwen2.5:7b für GPU)\n' +
+      '• Wähle ein kleineres Modell (z.B. qwen3:4b für CPU oder granite4:7b für GPU)\n' +
       '• Schliesse andere Programme die RAM/VRAM verbrauchen\n' +
       '• Starte Ollama neu (Einstellungen -> Stoppen -> Starten)'
     )
@@ -78,7 +78,7 @@ export function friendlyError(raw: string): string {
   if (lower.includes('out of memory') || lower.includes('cuda error') || lower.includes('oom')) {
     return (
       'Nicht genug Speicher für dieses Modell. Schliesse andere Programme oder wähle ' +
-      'ein kleineres Modell in den Einstellungen (z.B. llama3.2:3b oder gemma3:1b).'
+      'ein kleineres Modell in den Einstellungen (z.B. qwen3:4b oder gemma4:e2b).'
     )
   }
 

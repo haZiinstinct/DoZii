@@ -1,22 +1,26 @@
-import { readFileSync } from 'fs'
-import * as XLSX from 'xlsx'
+import { readFile } from 'fs/promises'
 
 export interface XlsxResult {
   text: string
   sheetCount: number
 }
 
+/** OOM-/Freeze-Schutz: maximal so viele Zeilen je Arbeitsblatt einlesen. */
+const MAX_XLSX_SHEET_ROWS = 50_000
+
 /**
  * SheetJS kommt seit 1.4.x aus dem offiziellen CDN (0.20.3): die Fassung im
  * npm-Register endet bei 0.18.5 und hat zwei offene Luecken (Prototype
  * Pollution, ReDoS), die erst ab 0.19.3/0.20.2 behoben sind.
  */
-export function extractXlsx(filePath: string): XlsxResult {
-  let workbook: XLSX.WorkBook
+export async function extractXlsx(filePath: string): Promise<XlsxResult> {
+  const XLSX = await import('xlsx')
+  let workbook: import('xlsx').WorkBook
   try {
-    // Datei selbst lesen: XLSX.readFile braucht im ESM-Build set_fs, read()
-    // mit Puffer funktioniert in CommonJS und ESM gleich.
-    const data = readFileSync(filePath)
+    // Datei asynchron selbst lesen: XLSX.readFile braucht im ESM-Build set_fs,
+    // read() mit Puffer funktioniert in CommonJS und ESM gleich und blockiert
+    // den Electron-Event-Loop nicht.
+    const data = await readFile(filePath)
     // .xlsx ist ein ZIP-Archiv, eine verschluesselte .xlsx ein OLE-Container
     // (dann meldet SheetJS den Passwortschutz). Ohne diese Pruefung liest
     // SheetJS beliebigen Text als CSV ein - eine umbenannte Datei kaeme als
@@ -31,7 +35,7 @@ export function extractXlsx(filePath: string): XlsxResult {
     if (!isZip && !isOle) {
       throw new Error('unsupported: weder ZIP- noch OLE-Container')
     }
-    workbook = XLSX.read(data, { type: 'buffer' })
+    workbook = XLSX.read(data, { type: 'buffer', sheetRows: MAX_XLSX_SHEET_ROWS })
   } catch (err) {
     const raw = err instanceof Error ? err.message : String(err)
     if (/password|encrypted|agile encryption|ecma-376/i.test(raw)) {

@@ -7,7 +7,7 @@ import type { AnalysisMode } from './types'
  * Modus einen Namen hat.
  */
 export const MODE_EXPORT_LABELS: Readonly<Record<AnalysisMode, string>> = {
-  plain: 'Einfach erklaert',
+  plain: 'Einfach erklärt',
   grammar: 'Rechtschreibung & Grammatik',
   formulation: 'Bessere Formulierungen',
   arbeitszeugnis: 'Arbeitszeugnis-Decoder',

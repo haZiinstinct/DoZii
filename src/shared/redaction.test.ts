@@ -414,4 +414,19 @@ describe('redactText - Fehlalarme und Luecken (Audit M15)', () => {
       expect(performance.now() - t0).toBeLessThan(300)
     }
   })
+
+  it('schwaerzt 0049/(0)-Telefonnummern, Leerzeichen um Schraege, NBSP-IBAN und BG-Nummer', () => {
+    expect(redactText('Tel: 0049 (0) 30 12345678').countByKind.phone).toBe(1)
+    expect(redactText('Telefonnummer: 030 1234567').countByKind.phone).toBe(1)
+    expect(redactText('Rufnummer 030 / 1234567').countByKind.phone).toBe(1)
+    expect(
+      redactText('IBAN DE89\u00A03704\u00A00044\u00A00532\u00A00130\u00A000').countByKind.iban
+    ).toBe(1)
+    expect(redactText('BG-Nummer: 12345BG0009876').text).toBe(
+      'BG-Nummer: [Kundennummer geschwaerzt]'
+    )
+    expect(redactText('Kassenzeichen: 987654321').text).toBe(
+      'Kassenzeichen: [Aktenzeichen geschwaerzt]'
+    )
+  })
 })

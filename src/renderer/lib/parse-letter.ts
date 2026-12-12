@@ -9,6 +9,8 @@
  * oder packen den Brief in einen Code-Block. Nur der Brief ist Pflicht.
  */
 
+import { stripThinking } from '@shared/strip-thinking'
+
 export interface LetterResult {
   notice: string
   subject: string
@@ -35,6 +37,7 @@ function normalizeHeading(raw: string): string {
     .replace(/ö/g, 'oe')
     .replace(/ü/g, 'ue')
     .replace(/ß/g, 'ss')
+    .replace(/^\s*\d+[.)]?\s*/, '')
     .replace(/[^a-z0-9]+/g, ' ')
     .trim()
 }
@@ -82,7 +85,8 @@ function splitSections(markdown: string): RawSection[] {
   let inFence = false
 
   for (const line of markdown.split('\n')) {
-    if (line.trim().startsWith('```')) {
+    // Nur echte mehrzeilige Code-Fences umschalten, keine einzeiligen ```code```-Snippets.
+    if (/^```[^`]*$/.test(line.trim())) {
       inFence = !inFence
     }
     const headingMatch = inFence ? null : line.match(/^ {0,3}#{1,4}\s+(.+?)\s*#*\s*$/)
@@ -170,10 +174,10 @@ type SectionKey = keyof typeof ALIASES
 // Inhalts-Helfer
 // ============================================================================
 
-/** Aufzaehlungspunkte eines Abschnitts (-, *, •). */
+/** Aufzaehlungspunkte eines Abschnitts (-, *, •, 1.). */
 function extractBullets(section: string): string[] {
-  const lines = section.match(/^\s*[-*•]\s+(.+)$/gm) ?? []
-  return lines.map((l) => l.replace(/^\s*[-*•]\s+/, '').trim()).filter(Boolean)
+  const lines = section.match(/^\s*(?:[-*•]|\d+[.)])\s+(.+)$/gm) ?? []
+  return lines.map((l) => l.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, '').trim()).filter(Boolean)
 }
 
 /** Wie extractBullets, entfernt zusaetzlich die Checkbox-Marker `[ ]` / `[x]`. */
@@ -193,7 +197,7 @@ function firstLine(section: string): string {
   return raw
     .replace(/^[*_`>\s-]+/, '')
     .replace(/[*_`\s]+$/, '')
-    .replace(/^(?:betreff|betreffzeile|subject|subject line)\s*:?\s*\**\s*/i, '')
+    .replace(/^(?:betreff|betreffzeile|subject|subject line)\s*:?\s*\**\s*:?\s*/i, '')
     .replace(/^["'„»“”]+|["'»«“”]+$/g, '')
     .trim()
 }
@@ -211,17 +215,20 @@ function firstLine(section: string): string {
  * Markdown-Links `[Text](url)` sind keine Platzhalter, ebenso wenig
  * Checkbox-Marker, leere Klammern und reine Zahlen (Fussnoten).
  */
-export function extractPlaceholders(body: string): string[] {
+export function extractPlaceholders(body: string, subject = ''): string[] {
+  const source = subject ? `${body}\n${subject}` : body
   const re = /\[([^[\]\n]{1,80})\](?!\()/g
   const seen = new Set<string>()
   const result: string[] = []
 
-  for (const match of body.matchAll(re)) {
+  for (const match of source.matchAll(re)) {
     const inner = match[1].trim()
     if (!inner) continue
     if (/^[xX]$/.test(inner)) continue
     if (/^\d+$/.test(inner)) continue
+    if (/^\.{2,}$/.test(inner)) continue
     if (inner.startsWith('^')) continue
+    if (/geschw(?:ä|ae)rzt$/i.test(inner)) continue
 
     const key = inner.toLowerCase().replace(/\s+/g, ' ')
     if (seen.has(key)) continue
@@ -236,9 +243,10 @@ export function extractPlaceholders(body: string): string[] {
  * alle anderen Abschnitte duerfen fehlen.
  */
 export function parseLetter(markdown: string): LetterResult | null {
-  if (!markdown.trim()) return null
+  const cleaned = stripThinking(markdown)
+  if (!cleaned.trim()) return null
 
-  const sections = splitSections(stripOuterFence(markdown))
+  const sections = splitSections(stripOuterFence(cleaned))
   if (sections.length === 0) return null
 
   // Erst alle exakten Treffer vergeben, dann die unscharfen - sonst schnappt
@@ -261,12 +269,13 @@ export function parseLetter(markdown: string): LetterResult | null {
 
   const body = stripFence(found.body ?? '')
   if (!body) return null
+  const subject = firstLine(found.subject ?? '')
 
   return {
     notice: (found.notice ?? '').trim().replace(/\n{3,}/g, '\n\n'),
-    subject: firstLine(found.subject ?? ''),
+    subject,
     body,
-    placeholders: extractPlaceholders(body),
+    placeholders: extractPlaceholders(body, subject),
     todos: extractBullets(found.todos ?? ''),
     checklist: extractChecklist(found.checklist ?? ''),
     help: extractBullets(found.help ?? '')

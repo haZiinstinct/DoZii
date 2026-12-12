@@ -1,4 +1,4 @@
-import { useState, useCallback, useSyncExternalStore } from 'react'
+import { useCallback, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
 export interface OllamaStatus {
@@ -12,34 +12,59 @@ export interface OllamaStatus {
   stopError: string | null
 }
 
-type ConnectionState = Pick<OllamaStatus, 'connected' | 'model' | 'installed' | 'binaryPath'>
-
 /*
- * Ein gemeinsamer Poller fuer die ganze App. Frueher fragte jede Komponente
- * mit dem Hook (Sidebar und Einstellungen) selbst alle 30 s ab - doppelt, und
- * auch dann, wenn das Fenster gar nicht sichtbar war.
+ * Ein gemeinsamer Poller und Aktions-Store fuer die ganze App. Sidebar,
+ * WelcomeWizard und Einstellungen teilen sich denselben Zustand (inkl.
+ * starting/stopping) und vermeiden doppelte Polls sowie ueberfluessige
+ * Re-Renders bei unveraendertem Status.
  */
 const POLL_MS = 30_000
-let connection: ConnectionState = {
+let state: OllamaStatus = {
   connected: false,
   model: null,
   installed: false,
-  binaryPath: null
+  binaryPath: null,
+  starting: false,
+  startError: null,
+  stopping: false,
+  stopError: null
 }
 const listeners = new Set<() => void>()
 let timer: number | undefined
 let inflight: Promise<void> | null = null
 
-async function fetchConnection(): Promise<ConnectionState> {
+function emit(patch: Partial<OllamaStatus>): void {
+  const next: OllamaStatus = { ...state, ...patch }
+  if (
+    next.connected === state.connected &&
+    next.model === state.model &&
+    next.installed === state.installed &&
+    next.binaryPath === state.binaryPath &&
+    next.starting === state.starting &&
+    next.startError === state.startError &&
+    next.stopping === state.stopping &&
+    next.stopError === state.stopError
+  ) {
+    return
+  }
+  state = next
+  for (const listener of listeners) listener()
+}
+
+async function fetchConnection(): Promise<
+  Pick<OllamaStatus, 'connected' | 'model' | 'installed' | 'binaryPath'>
+> {
   try {
-    const [status, installation] = await Promise.all([
-      window.api.ollama.getStatus(),
-      window.api.ollama.detectInstallation()
-    ])
+    const status = await window.api.ollama.getStatus()
+    // Installations-Suche (inkl. `where ollama`) ueberspringen, wenn Ollama
+    // bereits laeuft und der Installationspfad schon bekannt ist.
+    const installation =
+      status.connected && state.installed && state.binaryPath
+        ? { installed: state.installed, binaryPath: state.binaryPath }
+        : await window.api.ollama.detectInstallation()
 
     // Angezeigt wird das Modell, mit dem die Analyse wirklich laeuft: das
     // gewaehlte, wenn es installiert ist - sonst nimmt die App das erste.
-    // Frueher stand hier immer models[0], auch wenn ein anderes gewaehlt war.
     let model: string | null = null
     if (status.connected) {
       const [models, settings] = await Promise.all([
@@ -56,17 +81,19 @@ async function fetchConnection(): Promise<ConnectionState> {
       binaryPath: installation.binaryPath
     }
   } catch {
-    return { ...connection, connected: false, model: null }
+    return {
+      connected: false,
+      model: null,
+      installed: state.installed,
+      binaryPath: state.binaryPath
+    }
   }
 }
 
 /** Eine Abfrage fuer alle - laeuft schon eine, warten alle auf dieselbe. */
-function refreshConnection(): Promise<void> {
+export function refreshOllamaStatus(): Promise<void> {
   inflight ??= fetchConnection()
-    .then((next) => {
-      connection = next
-      for (const listener of listeners) listener()
-    })
+    .then((next) => emit(next))
     .finally(() => {
       inflight = null
     })
@@ -74,15 +101,15 @@ function refreshConnection(): Promise<void> {
 }
 
 function onVisibilityChange(): void {
-  if (!document.hidden) void refreshConnection()
+  if (!document.hidden) void refreshOllamaStatus()
 }
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener)
   if (listeners.size === 1) {
-    void refreshConnection()
+    void refreshOllamaStatus()
     timer = window.setInterval(() => {
-      if (!document.hidden) void refreshConnection()
+      if (!document.hidden) void refreshOllamaStatus()
     }, POLL_MS)
     document.addEventListener('visibilitychange', onVisibilityChange)
   }
@@ -95,47 +122,49 @@ function subscribe(listener: () => void): () => void {
   }
 }
 
-const getSnapshot = (): ConnectionState => connection
+const getSnapshot = (): OllamaStatus => state
 
 export function useOllamaStatus() {
   const { t } = useTranslation()
   const shared = useSyncExternalStore(subscribe, getSnapshot)
-  // Start/Stopp-Zustand gehoert zur Komponente, die den Knopf zeigt.
-  const [status, setStatus] = useState({
-    starting: false,
-    startError: null as string | null,
-    stopping: false,
-    stopError: null as string | null
-  })
+
   const startOllama = useCallback(async () => {
-    setStatus((prev) => ({ ...prev, starting: true, startError: null }))
-    const result = await window.api.ollama.start()
-    if (result.started) {
-      await refreshConnection()
-      setStatus((prev) => ({ ...prev, starting: false, startError: null }))
-    } else {
-      setStatus((prev) => ({
-        ...prev,
+    if (state.starting) return
+    emit({ starting: true, startError: null })
+    try {
+      const result = await window.api.ollama.start()
+      if (result.started) {
+        await refreshOllamaStatus()
+        emit({ starting: false, startError: null })
+      } else {
+        emit({ starting: false, startError: result.error ?? t('welcome.startFailed') })
+      }
+    } catch (err) {
+      emit({
         starting: false,
-        startError: result.error ?? t('welcome.startFailed')
-      }))
+        startError: err instanceof Error ? err.message : t('welcome.startFailed')
+      })
     }
   }, [t])
 
   const stopOllama = useCallback(async () => {
-    setStatus((prev) => ({ ...prev, stopping: true, stopError: null }))
-    const result = await window.api.ollama.stop()
-    if (result.stopped) {
-      await refreshConnection()
-      setStatus((prev) => ({ ...prev, stopping: false, stopError: null }))
-    } else {
-      setStatus((prev) => ({
-        ...prev,
+    if (state.stopping) return
+    emit({ stopping: true, stopError: null })
+    try {
+      const result = await window.api.ollama.stop()
+      if (result.stopped) {
+        await refreshOllamaStatus()
+        emit({ stopping: false, stopError: null })
+      } else {
+        emit({ stopping: false, stopError: result.error ?? t('settings.stopFailed') })
+      }
+    } catch (err) {
+      emit({
         stopping: false,
-        stopError: result.error ?? t('settings.stopFailed')
-      }))
+        stopError: err instanceof Error ? err.message : t('settings.stopFailed')
+      })
     }
   }, [t])
 
-  return { ...shared, ...status, refresh: refreshConnection, startOllama, stopOllama }
+  return { ...shared, refresh: refreshOllamaStatus, startOllama, stopOllama }
 }

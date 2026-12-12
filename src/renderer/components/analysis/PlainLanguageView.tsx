@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { memo, useState } from 'react'
 import {
   AlertOctagon,
   AlertTriangle,
@@ -101,8 +101,12 @@ function Prose({ text, empty }: { text: string; empty: string }): React.ReactEle
  * drei Sekunden lesen, wie schlimm es ist, was verlangt wird und bis wann.
  * Erklaerungen und Details kommen erst darunter.
  */
-export function PlainLanguageView({ result, onWriteLetter }: Props): React.ReactElement {
-  const { t } = useTranslation()
+export const PlainLanguageView = memo(function PlainLanguageView({
+  result,
+  onWriteLetter
+}: Props): React.ReactElement {
+  const { t, i18n } = useTranslation()
+  const isGermanUi = i18n.language.split('-')[0] === 'de'
   // Abhaken ist reine Lesehilfe und wird nicht gespeichert. Ein neues Ergebnis
   // setzt die Haken zurueck, weil die Seite die Ansicht neu montiert.
   const [checked, setChecked] = useState<Set<number>>(() => new Set())
@@ -161,10 +165,12 @@ export function PlainLanguageView({ result, onWriteLetter }: Props): React.React
         </Section>
       </div>
 
-      <p className="flex items-start gap-2 text-xs text-brand-text-dim">
-        <Info size={12} className="mt-0.5 shrink-0" aria-hidden="true" />
-        {t('glossary.hint')}
-      </p>
+      {isGermanUi && (
+        <p className="flex items-start gap-2 text-xs text-brand-text-dim">
+          <Info size={12} className="mt-0.5 shrink-0" aria-hidden="true" />
+          {t('glossary.hint')}
+        </p>
+      )}
 
       {result.actions.length > 0 && (
         <Section
@@ -203,12 +209,20 @@ export function PlainLanguageView({ result, onWriteLetter }: Props): React.React
                         {action.text}
                       </span>
                       {action.deadline ? (
-                        <span className="mt-1.5 inline-flex items-center gap-1 rounded-lg border border-brand-amber/30 bg-brand-amber/10 px-2 py-0.5 text-[10px] font-semibold uppercase text-brand-amber">
-                          <CalendarClock size={10} aria-hidden="true" />
-                          {t('results.plain.until')} {action.deadline}
+                        <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                          <span className="inline-flex items-center gap-1 rounded-lg border border-brand-amber/30 bg-brand-amber/10 px-2 py-0.5 text-[0.6875rem] font-semibold uppercase text-brand-amber">
+                            <CalendarClock size={10} aria-hidden="true" />
+                            {t('results.plain.until')} {action.deadline}
+                          </span>
+                          {action.deadlineVerified === false && (
+                            <span className="inline-flex items-center gap-1 rounded-lg bg-brand-amber/10 px-2 py-0.5 text-[0.6875rem] font-semibold text-brand-amber">
+                              <AlertTriangle size={10} aria-hidden="true" />
+                              {t('results.contract.unverifiedBadge')}
+                            </span>
+                          )}
                         </span>
                       ) : (
-                        <span className="mt-1.5 inline-flex items-center gap-1 rounded-lg border border-brand-border px-2 py-0.5 text-[10px] font-semibold uppercase text-brand-text-dim">
+                        <span className="mt-1.5 inline-flex items-center gap-1 rounded-lg border border-brand-border px-2 py-0.5 text-[0.6875rem] font-semibold uppercase text-brand-text-dim">
                           {t('results.plain.noDeadline')}
                         </span>
                       )}
@@ -238,6 +252,11 @@ export function PlainLanguageView({ result, onWriteLetter }: Props): React.React
 
       {result.facts.length > 0 && (
         <Section title={t('results.plain.facts')} icon={<Hash size={12} aria-hidden="true" />}>
+          {(result.unverifiedFactCount ?? 0) > 0 && (
+            <p className="mb-3 rounded-xl border border-brand-amber/20 bg-brand-amber/5 px-4 py-2.5 text-xs leading-relaxed text-brand-amber">
+              {t('results.contract.unverifiedNote')}
+            </p>
+          )}
           <dl className="space-y-2">
             {result.facts.map((fact, idx) => (
               <div
@@ -247,7 +266,15 @@ export function PlainLanguageView({ result, onWriteLetter }: Props): React.React
                 <dt className="text-xs font-semibold uppercase tracking-wider text-brand-text-dim sm:w-40 sm:shrink-0">
                   {fact.label}
                 </dt>
-                <dd className="font-mono text-sm text-brand-text-bright">{fact.value}</dd>
+                <dd className="flex flex-wrap items-center gap-2 font-mono text-sm text-brand-text-bright">
+                  <span dir="auto">{fact.value}</span>
+                  {fact.verified === false && (
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-brand-amber/10 px-2 py-0.5 font-sans text-[0.6875rem] font-semibold text-brand-amber">
+                      <AlertTriangle size={10} aria-hidden="true" />
+                      {t('results.contract.unverifiedBadge')}
+                    </span>
+                  )}
+                </dd>
               </div>
             ))}
           </dl>
@@ -292,4 +319,4 @@ export function PlainLanguageView({ result, onWriteLetter }: Props): React.React
       )}
     </div>
   )
-}
+})

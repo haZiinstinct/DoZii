@@ -1,6 +1,8 @@
 import { ipcMain } from 'electron'
 import { getSettings, updateSettings, resetSettings } from '../services/settings.service'
 import { setSelectedModel } from './analysis.ipc'
+import { abortAllStreams } from '../services/ollama-client.service'
+import { clearContextWindowCache } from '../services/context-window.service'
 import { DEFAULT_SETTINGS, type AppSettings } from '@shared/types'
 
 /** Nur bekannte Schluessel aus dem Renderer durchlassen; der Rest wird ignoriert. */
@@ -31,16 +33,28 @@ export function registerSettingsIpc(): void {
   })
 
   ipcMain.handle('settings:update', (_event, raw: unknown) => {
+    const prevUrl = getSettings().ollamaUrl
     const partial = pickKnownSettings(raw)
     const next = updateSettings(partial)
     // Mirror selectedModel into the analysis module so next analyse call uses it
     if (partial.selectedModel !== undefined) {
       setSelectedModel(next.selectedModel)
     }
+    if (next.ollamaUrl !== prevUrl) {
+      abortAllStreams()
+      clearContextWindowCache()
+    }
     return next
   })
 
   ipcMain.handle('settings:reset', () => {
-    return resetSettings()
+    const prevUrl = getSettings().ollamaUrl
+    const next = resetSettings()
+    setSelectedModel(next.selectedModel)
+    if (next.ollamaUrl !== prevUrl) {
+      abortAllStreams()
+      clearContextWindowCache()
+    }
+    return next
   })
 }

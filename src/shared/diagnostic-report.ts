@@ -62,7 +62,12 @@ function describeGpu(gpu: GpuInfo | null, usableVramGb: number): string[] {
     line('  erkannt ueber', gpu.detectedVia ?? 'unbekannt')
   ]
   if (usableVramGb === 0) {
-    out.push(line('  wird genutzt', 'nein - Ollama beschleunigt nur NVIDIA (CUDA) und AMD (ROCm)'))
+    out.push(
+      line(
+        '  wird genutzt',
+        'nein - Ollama beschleunigt nur NVIDIA (CUDA), AMD (ROCm) und Apple Silicon (Metal)'
+      )
+    )
   }
   return out
 }
@@ -143,10 +148,21 @@ export function buildDiagnosticReport(input: DiagnosticInput): string {
 export function sanitizeLogLine(raw: string): string {
   return (
     raw
-      // Windows- und Unix-Pfade auf den letzten Teil kuerzen.
+      // Windows- und Unix-Pfade (auch mit Leerzeichen bis zur Dateiendung) entfernen.
+      .replace(/[A-Za-z]:\\[^"'\r\n]+?\.[A-Za-z0-9]{2,6}(?=[\s"'),;:]|$)/g, '<pfad>')
       .replace(/[A-Za-z]:\\[^\s"']+/g, '<pfad>')
+      .replace(/\/(?:home|Users)\/[^"'\r\n]+?\.[A-Za-z0-9]{2,6}(?=[\s"'),;:]|$)/g, '<pfad>')
       .replace(/\/(?:home|Users)\/[^\s"']+/g, '<pfad>')
-      // Alles in Anfuehrungszeichen kann ein Dokumentausschnitt sein.
+      // Kurze Dateinamen in Anfuehrungszeichen ebenfalls entfernen (Versprechen: keine Dateinamen).
+      .replace(
+        /"[^"\r\n]{1,120}\.(?:pdf|docx|xlsx|txt|md|eml|png|jpe?g|webp|tiff?|bmp|rtf|ics|log|db)"/gi,
+        '"<datei entfernt>"'
+      )
+      .replace(
+        /'[^'\r\n]{1,120}\.(?:pdf|docx|xlsx|txt|md|eml|png|jpe?g|webp|tiff?|bmp|rtf|ics|log|db)'/gi,
+        "'<datei entfernt>'"
+      )
+      // Alles laengere in Anfuehrungszeichen kann ein Dokumentausschnitt sein.
       .replace(/"[^"]{40,}"/g, '"<text entfernt>"')
       .replace(/'[^']{40,}'/g, "'<text entfernt>'")
       .trim()

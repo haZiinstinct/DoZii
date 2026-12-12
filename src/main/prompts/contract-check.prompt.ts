@@ -155,8 +155,8 @@ Liefere AUSSCHLIESSLICH ein JSON-Objekt in einem \`\`\`json-Block. Keine Einleit
     }
   ],
   "overallRisk": {
-    "level": "medium",
-    "reasoning": "Der Vertrag ist ueberwiegend Standard, aber die automatische Verlaengerung und die fehlende Kautionsregelung sind Stolperfallen."
+    "level": "high",
+    "reasoning": "Die automatische Verlaengerung um jeweils zwoelf Monate ist eine rote Stolperfalle und die Kautionsrueckzahlung fehlt."
   },
   "summary": "Es handelt sich um einen befristeten Wohnraummietvertrag ueber 820 EUR kalt. Die meisten Klauseln sind branchenueblich. Kritisch sind die automatische Verlaengerung um jeweils ein Jahr und das Fehlen einer Regelung zur Kautionsrueckzahlung. Vor der Unterschrift solltest du beide Punkte ansprechen."
 }
@@ -282,7 +282,7 @@ Return EXCLUSIVELY one JSON object inside a \`\`\`json block. No text before or 
       "implication": "Without a rule it is unclear when you get your money back."
     }
   ],
-  "overallRisk": { "level": "medium", "reasoning": "Mostly standard, but two tripwires." },
+  "overallRisk": { "level": "high", "reasoning": "Automatic 12-month renewal is a red flag alongside the missing deposit rule." },
   "summary": "3-5 sentences in plain language."
 }
 \`\`\`

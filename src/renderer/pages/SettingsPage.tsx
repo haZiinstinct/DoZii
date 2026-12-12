@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Settings,
   Cpu,
@@ -36,8 +36,10 @@ import type {
 } from '@shared/types'
 import { SUPPORTED_LANGUAGES } from '@shared/languages'
 import { MODEL_CATALOG, minRamGb, minVramGb } from '@shared/model-catalog'
+import { usableVramGb } from '@shared/hardware-profile'
 import { DiagnosticReportCard } from '@/components/DiagnosticReportCard'
-import { useOllamaStatus } from '@/hooks/useOllamaStatus'
+import { useOllamaStatus, refreshOllamaStatus } from '@/hooks/useOllamaStatus'
+import { useConfirmClick } from '@/hooks/useConfirmClick'
 import { useTheme } from '@/hooks/useTheme'
 import { useAppearance } from '@/hooks/useAppearance'
 import { applyLanguageDirection } from '@/hooks/useLanguageDirection'
@@ -81,6 +83,7 @@ function ToggleRow({
         <p className="mt-1 text-xs text-brand-text-dim">{hint}</p>
       </div>
       <button
+        type="button"
         onClick={onChange}
         role="switch"
         aria-label={label}
@@ -91,7 +94,7 @@ function ToggleRow({
       >
         <span
           className={`absolute top-0.5 h-5 w-5 rounded-full bg-brand-dark transition-all ${
-            checked ? 'start-[22px]' : 'start-0.5'
+            checked ? 'start-[1.375rem]' : 'start-0.5'
           }`}
         />
       </button>
@@ -122,6 +125,7 @@ function SegmentedChoice<T extends string>({
         return (
           <button
             key={option.value}
+            type="button"
             role="radio"
             aria-checked={active}
             onClick={() => onChange(option.value)}
@@ -141,12 +145,14 @@ function SegmentedChoice<T extends string>({
 }
 
 /** Hosts, die als "eigener Rechner" gelten - identisch zur Pruefung im Hauptprozess. */
-const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1', '0.0.0.0'])
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
 
 function isLoopbackUrl(value: string): boolean {
   try {
     const url = new URL(value)
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return false
+    if (url.username || url.password || url.search || url.hash) return false
+    if (url.pathname && url.pathname !== '/') return false
     return LOOPBACK_HOSTS.has(url.hostname.toLowerCase())
   } catch {
     return false
@@ -161,7 +167,8 @@ export function SettingsPage() {
   const selectedModel = settings?.selectedModel ?? ''
   const [pulling, setPulling] = useState<string | null>(null)
   const [pullProgress, setPullProgress] = useState('')
-  const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
+  const [pullError, setPullError] = useState<string | null>(null)
+  const { armed: confirmDelete, confirmOrArm: confirmOrArmDelete } = useConfirmClick()
   const [deleting, setDeleting] = useState<string | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [modelTab, setModelTab] = useState<'cpu' | 'gpu'>('cpu')
@@ -172,6 +179,11 @@ export function SettingsPage() {
   const ollamaUrlDraft = ollamaUrlEdit ?? settings?.ollamaUrl ?? ''
   const [ollamaUrlInvalid, setOllamaUrlInvalid] = useState(false)
   const [ollamaUrlSaved, setOllamaUrlSaved] = useState(false)
+  const [logPathCopied, setLogPathCopied] = useState(false)
+  const mountedRef = useRef(true)
+  const pullUnsubRef = useRef<(() => void) | null>(null)
+  const ollamaSavedTimerRef = useRef<number | undefined>(undefined)
+  const logCopiedTimerRef = useRef<number | undefined>(undefined)
   // Zuletzt gespeicherte Adresse - verhindert doppeltes Speichern, wenn der
   // Klick auf "Speichern" zuerst ein Blur im Textfeld ausloest.
   const {
@@ -189,36 +201,56 @@ export function SettingsPage() {
   // Schreibt selbst in die Settings und setzt die data-Attribute am <html>.
   const { fontScale, highContrast, setFontScale, setHighContrast } = useAppearance()
 
-  const loadModels = async () => {
+  const loadModels = useCallback(async () => {
     try {
-      setModels(await window.api.ollama.listModels())
+      const list = await window.api.ollama.listModels()
+      if (mountedRef.current) setModels(list)
     } catch (err) {
       logRejection('SettingsPage', 'ollama.listModels')(err)
     }
-  }
+  }, [])
 
   useEffect(() => {
+    mountedRef.current = true
+    let receivedLiveUpdate = false
     window.api.hardware
       .detect()
       .then((hw) => {
+        if (!mountedRef.current) return
         setHardware(hw)
-        // Auto-select GPU tab if the user has a capable GPU
-        if (hw.gpu && hw.gpu.vramMb >= 6 * 1024) {
+        // Auto-select GPU tab only if the user has a genuinely accelerated GPU (>= 6 GB usable VRAM)
+        if (usableVramGb(hw.gpu) >= 6) {
           setModelTab('gpu')
         }
       })
       .catch(logRejection('SettingsPage', 'hardware.detect'))
     void loadModels()
+    const unsubscribe = window.api.update.onStatus((next) => {
+      receivedLiveUpdate = true
+      setUpdateStatus(next)
+    })
     window.api.update
       .getState()
       .then(({ appVersion: v, status }) => {
+        if (!mountedRef.current) return
         setAppVersion(v)
-        setUpdateStatus(status)
+        if (!receivedLiveUpdate) setUpdateStatus(status)
       })
       .catch(logRejection('SettingsPage', 'update.getState'))
-    const unsubscribe = window.api.update.onStatus(setUpdateStatus)
-    return unsubscribe
-  }, [])
+    return () => {
+      mountedRef.current = false
+      unsubscribe()
+      pullUnsubRef.current?.()
+      pullUnsubRef.current = null
+      window.clearTimeout(ollamaSavedTimerRef.current)
+      window.clearTimeout(logCopiedTimerRef.current)
+    }
+  }, [loadModels])
+
+  // Sobald Ollama erreichbar wird (z.B. nach Klick auf "Server starten"), Modellliste nachladen.
+  useEffect(() => {
+    if (connected) void loadModels()
+  }, [connected, loadModels])
 
   const handleToggleAutoUpdate = async () => {
     if (!settings) return
@@ -233,7 +265,7 @@ export function SettingsPage() {
   }
 
   const handleSaveOllamaUrl = async () => {
-    const value = ollamaUrlDraft.trim()
+    const value = ollamaUrlDraft.trim().replace(/\/+$/, '')
     if (value === settings?.ollamaUrl) return
 
     // Muss zur Pruefung im Hauptprozess passen (settings.service:
@@ -257,7 +289,10 @@ export function SettingsPage() {
     }
     setOllamaUrlDraft(null)
     setOllamaUrlSaved(true)
-    setTimeout(() => setOllamaUrlSaved(false), 3000)
+    window.clearTimeout(ollamaSavedTimerRef.current)
+    ollamaSavedTimerRef.current = window.setTimeout(() => setOllamaUrlSaved(false), 3000)
+    void refreshOllamaStatus()
+    void loadModels()
   }
 
   const handleToggleOcrLanguage = async (lang: OcrLanguage) => {
@@ -283,49 +318,54 @@ export function SettingsPage() {
   }
 
   // Die Auswahl speichert der Hauptprozess (ollama:selectModel) - danach den
-  // gemeinsamen Stand neu laden, damit z.B. die Analyseseite sie kennt.
+  // gemeinsamen Stand neu laden, damit z.B. Sidebar und Analyseseite sie kennen.
   const handleSelectModel = async (name: string) => {
-    await window.api.ollama.selectModel(name)
-    await reloadSettings()
+    try {
+      await window.api.ollama.selectModel(name)
+      await reloadSettings()
+      void refreshOllamaStatus()
+    } catch (err) {
+      logRejection('SettingsPage', 'ollama.selectModel')(err)
+    }
   }
 
   const handleDeleteClick = (name: string) => {
-    if (confirmDelete === name) {
-      performDelete(name)
-    } else {
-      setConfirmDelete(name)
-      setDeleteError(null)
-      setTimeout(() => {
-        setConfirmDelete((current) => (current === name ? null : current))
-      }, 3000)
+    setDeleteError(null)
+    if (confirmOrArmDelete(name)) {
+      void performDelete(name)
     }
   }
 
   const performDelete = async (name: string) => {
     setDeleting(name)
-    setConfirmDelete(null)
     setDeleteError(null)
     try {
       await window.api.ollama.deleteModel(name)
       await loadModels()
       // War es das gewaehlte, hat der Hauptprozess die Auswahl geleert.
       if (selectedModel === name) await reloadSettings()
+      void refreshOllamaStatus()
     } catch (err) {
-      setDeleteError(
-        t('settings.deleteFailed', {
-          name,
-          error: err instanceof Error ? err.message : t('settings.unknown')
-        })
-      )
+      if (mountedRef.current) {
+        setDeleteError(
+          t('settings.deleteFailed', {
+            name,
+            error: err instanceof Error ? err.message : t('settings.unknown')
+          })
+        )
+      }
     } finally {
-      setDeleting(null)
+      if (mountedRef.current) setDeleting(null)
     }
   }
 
   const handlePull = async (name: string) => {
     setPulling(name)
+    setPullError(null)
     setPullProgress(t('settings.starting'))
+    pullUnsubRef.current?.()
     const removeProgress = window.api.ollama.onPullProgress((progress) => {
+      if (!mountedRef.current) return
       if (progress.total && progress.completed) {
         const pct = Math.round((progress.completed / progress.total) * 100)
         setPullProgress(`${progress.status} ${pct}%`)
@@ -333,15 +373,23 @@ export function SettingsPage() {
         setPullProgress(progress.status)
       }
     })
+    pullUnsubRef.current = removeProgress
     try {
       await window.api.ollama.pullModel(name)
       await loadModels()
+      void refreshOllamaStatus()
+      if (mountedRef.current) setPullProgress('')
     } catch {
-      setPullProgress(t('settings.downloadError'))
-      setTimeout(() => setPullProgress(''), 3000)
+      if (mountedRef.current) {
+        setPullError(t('settings.downloadError'))
+        setPullProgress('')
+      }
     } finally {
-      setPulling(null)
+      if (pullUnsubRef.current === removeProgress) {
+        pullUnsubRef.current = null
+      }
       removeProgress()
+      if (mountedRef.current) setPulling(null)
     }
   }
 
@@ -413,7 +461,12 @@ export function SettingsPage() {
           <div className="ms-auto flex items-center gap-2">
             {updateStatus.state === 'available' && (
               <button
-                onClick={() => window.api.update.download()}
+                type="button"
+                onClick={() =>
+                  void window.api.update
+                    .download()
+                    .catch(logRejection('SettingsPage', 'update.download'))
+                }
                 className="flex items-center gap-1.5 rounded-lg bg-brand-cyan px-3 py-1.5 text-xs font-semibold text-brand-dark transition-colors hover:bg-brand-cyan-dim"
               >
                 <Download size={12} aria-hidden="true" />
@@ -422,7 +475,12 @@ export function SettingsPage() {
             )}
             {updateStatus.state === 'downloaded' && (
               <button
-                onClick={() => window.api.update.install()}
+                type="button"
+                onClick={() =>
+                  void window.api.update
+                    .install()
+                    .catch(logRejection('SettingsPage', 'update.install'))
+                }
                 className="flex items-center gap-1.5 rounded-lg bg-brand-green px-3 py-1.5 text-xs font-semibold text-brand-dark transition-colors hover:opacity-90"
               >
                 {t('settings.restartInstall')}
@@ -432,7 +490,10 @@ export function SettingsPage() {
               updateStatus.state === 'up-to-date' ||
               updateStatus.state === 'error') && (
               <button
-                onClick={() => window.api.update.check()}
+                type="button"
+                onClick={() =>
+                  void window.api.update.check().catch(logRejection('SettingsPage', 'update.check'))
+                }
                 className="rounded-lg border border-brand-border px-3 py-1.5 text-xs text-brand-text-dim transition-colors hover:border-brand-cyan/30 hover:text-brand-cyan"
               >
                 {t('settings.checkNow')}
@@ -441,26 +502,13 @@ export function SettingsPage() {
           </div>
         </div>
 
-        <div className="mt-4 flex items-start justify-between gap-4 border-t border-brand-border pt-4">
-          <div>
-            <p className="text-sm text-brand-text">{t('settings.autoUpdate')}</p>
-            <p className="mt-1 text-xs text-brand-text-dim">{t('settings.autoUpdateHint')}</p>
-          </div>
-          <button
-            onClick={handleToggleAutoUpdate}
-            role="switch"
-            aria-label={t('settings.autoUpdate')}
-            aria-checked={settings?.autoUpdateCheck ?? true}
-            className={`relative h-6 w-11 flex-shrink-0 rounded-full transition-colors ${
-              (settings?.autoUpdateCheck ?? true) ? 'bg-brand-cyan' : 'bg-brand-border'
-            }`}
-          >
-            <span
-              className={`absolute top-0.5 h-5 w-5 rounded-full bg-brand-dark transition-all ${
-                (settings?.autoUpdateCheck ?? true) ? 'start-[22px]' : 'start-0.5'
-              }`}
-            />
-          </button>
+        <div className="mt-4 border-t border-brand-border pt-4">
+          <ToggleRow
+            label={t('settings.autoUpdate')}
+            hint={t('settings.autoUpdateHint')}
+            checked={settings?.autoUpdateCheck ?? true}
+            onChange={handleToggleAutoUpdate}
+          />
         </div>
       </section>
 
@@ -475,13 +523,15 @@ export function SettingsPage() {
           aria-label={t('settings.language')}
           className="grid grid-cols-2 gap-2 sm:grid-cols-3"
         >
-          {SUPPORTED_LANGUAGES.map(({ code, nativeName }) => {
+          {SUPPORTED_LANGUAGES.map(({ code, nativeName, dir }) => {
             const active = (settings?.language ?? 'de') === code
             return (
               <button
                 key={code}
+                type="button"
                 role="radio"
                 aria-checked={active}
+                dir={dir}
                 onClick={() => handleSetLanguage(code)}
                 className={`flex items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-medium transition-all ${
                   active
@@ -634,13 +684,18 @@ export function SettingsPage() {
         </div>
 
         {stopError && (
-          <div className="mt-3 rounded-xl border border-brand-red/30 bg-brand-red/5 p-3">
+          <div
+            role="alert"
+            className="mt-3 rounded-xl border border-brand-red/30 bg-brand-red/5 p-3"
+          >
             <p className="text-xs text-brand-red">{stopError}</p>
           </div>
         )}
 
         {installed && binaryPath && (
-          <p className="mt-3 truncate font-mono text-xs text-brand-text-dim">{binaryPath}</p>
+          <p dir="ltr" className="mt-3 truncate font-mono text-xs text-brand-text-dim">
+            {binaryPath}
+          </p>
         )}
 
         {!connected && installed && (
@@ -687,7 +742,10 @@ export function SettingsPage() {
         )}
 
         {startError && (
-          <div className="mt-3 rounded-xl border border-brand-red/30 bg-brand-red/5 p-3">
+          <div
+            role="alert"
+            className="mt-3 rounded-xl border border-brand-red/30 bg-brand-red/5 p-3"
+          >
             <p className="text-xs text-brand-red">{startError}</p>
           </div>
         )}
@@ -809,7 +867,10 @@ export function SettingsPage() {
               )
             })}
             {deleteError && (
-              <div className="rounded-xl border border-brand-red/30 bg-brand-red/5 p-3">
+              <div
+                role="alert"
+                className="rounded-xl border border-brand-red/30 bg-brand-red/5 p-3"
+              >
                 <p className="text-xs text-brand-red">{deleteError}</p>
               </div>
             )}
@@ -818,6 +879,12 @@ export function SettingsPage() {
 
         <div className="space-y-3">
           <p className="text-xs text-brand-text-dim">{t('settings.recommendedModels')}</p>
+
+          {pullError && (
+            <div role="alert" className="rounded-xl border border-brand-red/30 bg-brand-red/5 p-3">
+              <p className="text-xs text-brand-red">{pullError}</p>
+            </div>
+          )}
 
           {/* CPU / GPU Tabs */}
           <div
@@ -889,7 +956,7 @@ export function SettingsPage() {
              * genau das Modell, das die Hardware-Erkennung demselben Rechner
              * als Empfehlung anzeigt - die App widersprach sich selbst.
              */
-            const hasEnoughVram = hardware?.gpu ? hardware.gpu.vramMb / 1024 >= neededVram : false
+            const hasEnoughVram = usableVramGb(hardware?.gpu ?? null) >= neededVram
             const insufficientReason = !hasEnoughRam
               ? t('settings.requiresRam', { n: neededRam })
               : !m.cpuFriendly && !hasEnoughVram
@@ -914,13 +981,13 @@ export function SettingsPage() {
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="font-mono text-sm text-brand-text">{m.name}</span>
                     {isRecommended && (
-                      <span className="rounded bg-brand-cyan/20 px-1.5 py-0.5 text-[10px] font-semibold text-brand-cyan">
+                      <span className="rounded bg-brand-cyan/20 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-brand-cyan">
                         {t('settings.recommended')}
                       </span>
                     )}
                     {m.cpuFriendly && (
                       <span
-                        className="inline-flex items-center gap-1 rounded bg-brand-amber/20 px-1.5 py-0.5 text-[10px] font-semibold text-brand-amber"
+                        className="inline-flex items-center gap-1 rounded bg-brand-amber/20 px-1.5 py-0.5 text-[0.6875rem] font-semibold text-brand-amber"
                         title={t('settings.budgetTitle')}
                       >
                         <Flag size={8} aria-hidden="true" />
@@ -1072,7 +1139,7 @@ export function SettingsPage() {
               </div>
             )}
             <div className="flex items-start gap-3">
-              <div className="mt-0.5 flex h-4 w-4 items-center justify-center rounded bg-brand-cyan/20 font-mono text-[10px] font-bold text-brand-cyan">
+              <div className="mt-0.5 flex h-4 w-4 items-center justify-center rounded bg-brand-cyan/20 font-mono text-[0.6875rem] font-bold text-brand-cyan">
                 P
               </div>
               <div>
@@ -1095,23 +1162,46 @@ export function SettingsPage() {
         <p className="mb-4 text-sm text-brand-text-dim">{t('settings.logsDesc')}</p>
         <div className="flex flex-wrap gap-2">
           <button
-            onClick={() => window.api.logs.openDirectory()}
+            type="button"
+            onClick={() =>
+              void window.api.logs
+                .openDirectory()
+                .catch(logRejection('SettingsPage', 'logs.openDirectory'))
+            }
             className="flex items-center gap-2 rounded-xl border border-brand-border px-4 py-2 text-sm text-brand-text-dim transition-all hover:border-brand-cyan/30 hover:text-brand-cyan"
           >
             <FolderOpen size={14} aria-hidden="true" />
             {t('settings.openLogs')}
           </button>
           <button
+            type="button"
             onClick={async () => {
-              const path = await window.api.logs.getCurrentFile()
-              if (path) {
-                navigator.clipboard?.writeText(path).catch(() => {})
+              try {
+                const path = await window.api.logs.getCurrentFile()
+                if (path && navigator.clipboard) {
+                  await navigator.clipboard.writeText(path)
+                  if (!mountedRef.current) return
+                  setLogPathCopied(true)
+                  window.clearTimeout(logCopiedTimerRef.current)
+                  logCopiedTimerRef.current = window.setTimeout(() => setLogPathCopied(false), 2000)
+                }
+              } catch (err) {
+                logRejection('SettingsPage', 'logs.copyPath')(err)
               }
             }}
             className="flex items-center gap-2 rounded-xl border border-brand-border px-4 py-2 text-sm text-brand-text-dim transition-all hover:border-brand-cyan/30 hover:text-brand-cyan"
           >
-            <FileText size={14} aria-hidden="true" />
-            {t('settings.copyPath')}
+            {logPathCopied ? (
+              <>
+                <Check size={14} className="text-brand-green" aria-hidden="true" />
+                {t('analysis.copied')}
+              </>
+            ) : (
+              <>
+                <FileText size={14} aria-hidden="true" />
+                {t('settings.copyPath')}
+              </>
+            )}
           </button>
         </div>
       </section>

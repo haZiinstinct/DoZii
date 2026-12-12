@@ -28,6 +28,7 @@ export function HistoryPage() {
   const navigate = useNavigate()
   const { t, i18n } = useTranslation()
   const [docs, setDocs] = useState<DocumentSummary[]>([])
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const deleteConfirm = useConfirmClick()
   const [search, setSearch] = useState('')
@@ -51,12 +52,18 @@ export function HistoryPage() {
   )
   const numberFormat = useMemo(() => new Intl.NumberFormat(i18n.language), [i18n.language])
 
+  const formatCreatedAt = (iso: string): string => {
+    const parsed = new Date(iso)
+    return Number.isNaN(parsed.getTime()) ? iso : dateFormat.format(parsed)
+  }
+
   // Suche laeuft in SQLite: entprellt, und nur das Ergebnis der zuletzt
   // gestarteten Anfrage darf die Liste ueberschreiben.
   useEffect(() => {
     const query = search.trim()
     const ticket = ++requestRef.current
     setBusy(true)
+    setLoadError(null)
 
     const timer = setTimeout(
       () => {
@@ -70,8 +77,10 @@ export function HistoryPage() {
             setReady(true)
             setBusy(false)
           })
-          .catch(() => {
+          .catch((err) => {
             if (ticket !== requestRef.current) return
+            setLoadError(err instanceof Error ? err.message : String(err))
+            setReady(true)
             setBusy(false)
           })
       },
@@ -91,6 +100,8 @@ export function HistoryPage() {
     setDeleteError(null)
     try {
       await window.api.documents.delete(id)
+      // Laufende Suchanfragen entwerten, damit das geloeschte Dokument nicht zurueckkehrt.
+      requestRef.current += 1
       setDocs((prev) => prev.filter((d) => d.id !== id))
     } catch (err) {
       setDeleteError(
@@ -147,6 +158,14 @@ export function HistoryPage() {
       </div>
 
       {/* Document list */}
+      {loadError && (
+        <p
+          role="alert"
+          className="rounded-xl border border-brand-red/30 bg-brand-red/5 p-3 text-sm text-brand-red"
+        >
+          {loadError}
+        </p>
+      )}
       {deleteError && (
         <p role="alert" className="text-sm text-brand-red">
           {deleteError}
@@ -206,7 +225,7 @@ export function HistoryPage() {
                       ) : null}
                     </p>
                     <p className="text-xs text-brand-text-dim">
-                      {dateFormat.format(new Date(doc.createdAt))}
+                      {formatCreatedAt(doc.createdAt)}
                       {doc.wordCount
                         ? ` · ${numberFormat.format(doc.wordCount)} ${t('common.words')}`
                         : ''}

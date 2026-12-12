@@ -1,12 +1,12 @@
-import { useEffect, useRef } from 'react'
-import { Send, Sparkles, Square, Trash2, User } from 'lucide-react'
+import { memo, useEffect, useRef, useState } from 'react'
+import { Loader2, Send, Sparkles, Square, Trash2, User } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { ChatMessage } from '@shared/types'
 import type { ChatState } from '@/hooks/useAnalysisChat'
 import { MarkdownView } from './MarkdownView'
 
 /** Verlauf des Nachgespraechs unter dem Ergebnis. */
-export function ChatThread({
+export const ChatThread = memo(function ChatThread({
   messages,
   chat,
   onClear
@@ -20,7 +20,7 @@ export function ChatThread({
 
   // Auto-scroll chat
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
   }, [messages, chat])
 
   return (
@@ -33,8 +33,10 @@ export function ChatThread({
           </span>
         </div>
         <button
+          type="button"
           onClick={onClear}
-          className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-brand-text-dim hover:bg-brand-red/10 hover:text-brand-red"
+          disabled={chat.kind === 'streaming'}
+          className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-brand-text-dim hover:bg-brand-red/10 hover:text-brand-red disabled:cursor-not-allowed disabled:opacity-40"
         >
           <Trash2 size={12} aria-hidden="true" />
           {t('analysis.chatDelete')}
@@ -48,7 +50,7 @@ export function ChatThread({
         >
           {msg.role === 'assistant' && (
             <div className="mt-1 flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-lg bg-brand-cyan/10 text-brand-cyan">
-              <Sparkles size={14} />
+              <Sparkles size={14} aria-hidden="true" />
             </div>
           )}
           <div
@@ -61,25 +63,33 @@ export function ChatThread({
             {msg.role === 'assistant' ? (
               <MarkdownView content={msg.content} />
             ) : (
-              <pre className="whitespace-pre-wrap font-sans leading-relaxed">{msg.content}</pre>
+              <pre dir="auto" className="whitespace-pre-wrap font-sans leading-relaxed">
+                {msg.content}
+              </pre>
             )}
           </div>
           {msg.role === 'user' && (
             <div className="mt-1 flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-lg bg-brand-card text-brand-text-dim">
-              <User size={14} />
+              <User size={14} aria-hidden="true" />
             </div>
           )}
         </div>
       ))}
 
-      {chat.kind === 'streaming' && chat.buffer && (
-        <div className="flex gap-3">
+      {chat.kind === 'streaming' && (
+        <div className="flex gap-3" role="status" aria-live="polite">
           <div className="mt-1 flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-lg bg-brand-cyan/10 text-brand-cyan">
-            <Sparkles size={14} />
+            <Sparkles size={14} aria-hidden="true" />
           </div>
           <div className="max-w-[80%] rounded-2xl border border-brand-border bg-brand-card/60 px-4 py-3">
-            <MarkdownView content={chat.buffer} />
-            <span className="inline-block h-3 w-1.5 animate-pulse bg-brand-cyan" />
+            {chat.buffer ? (
+              <>
+                <MarkdownView content={chat.buffer} />
+                <span className="inline-block h-3 w-1.5 animate-pulse bg-brand-cyan" />
+              </>
+            ) : (
+              <Loader2 size={16} className="animate-spin text-brand-cyan" aria-hidden="true" />
+            )}
           </div>
         </div>
       )}
@@ -87,35 +97,44 @@ export function ChatThread({
       <div ref={bottomRef} />
     </div>
   )
-}
+})
 
-/** Eingabezeile fuer das Nachgespraech, mit Stopp waehrend der Antwort. */
+/**
+ * Eingabezeile fuer das Nachgespraech, mit Stopp waehrend der Antwort.
+ * Haelt den Eingabetext lokal, damit Tippen nicht die gesamte AnalysisPage
+ * samt Markdown-Ansicht bei jedem Tastendruck neu rendert.
+ */
 export function ChatInput({
-  value,
-  onChange,
   onSend,
   onStop,
   streaming,
   hasMessages
 }: {
-  value: string
-  onChange: (value: string) => void
-  onSend: () => void
+  onSend: (text: string) => void | Promise<void>
   onStop: () => void
   streaming: boolean
   hasMessages: boolean
 }): React.ReactElement {
   const { t } = useTranslation()
+  const [value, setValue] = useState('')
+
+  const submit = (): void => {
+    const trimmed = value.trim()
+    if (!trimmed || streaming) return
+    setValue('')
+    void onSend(trimmed)
+  }
+
   return (
     <div className="flex gap-2">
       <input
         type="text"
         value={value}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(e) => setValue(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault()
-            onSend()
+            submit()
           }
         }}
         disabled={streaming}
@@ -126,6 +145,7 @@ export function ChatInput({
       />
       {streaming ? (
         <button
+          type="button"
           onClick={onStop}
           className="flex h-11 w-11 items-center justify-center rounded-xl border border-brand-red/30 bg-brand-red/10 text-brand-red transition-colors hover:bg-brand-red/20"
           title={t('analysis.stopChat')}
@@ -135,12 +155,13 @@ export function ChatInput({
         </button>
       ) : (
         <button
-          onClick={onSend}
+          type="button"
+          onClick={submit}
           disabled={!value.trim()}
           aria-label={t('analysis.send')}
           className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-cyan text-brand-dark transition-all hover:bg-brand-cyan-dim disabled:opacity-40"
         >
-          <Send size={16} aria-hidden="true" />
+          <Send size={16} className="rtl-flip" aria-hidden="true" />
         </button>
       )}
     </div>

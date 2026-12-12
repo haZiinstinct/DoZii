@@ -29,6 +29,7 @@ export function ExportMenu({
   const { t } = useTranslation()
   const { settings } = useSettings()
   const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
   // Vorbelegung aus den Einstellungen, bis der Nutzer im Menue umschaltet.
   const [redactOverride, setRedact] = useState<boolean | null>(null)
   const redact = redactOverride ?? settings?.redactOnExport ?? false
@@ -57,38 +58,54 @@ export function ExportMenu({
 
   const handleExport = useCallback(
     async (format: ExportFormat) => {
+      if (busy) return
+      setBusy(true)
       onStart()
       setOpen(false)
-      const res = await window.api.exporter.analysis({ analysisId, format, redact })
-      if (res.ok) {
-        const redacted =
-          res.redactedCount && res.redactedCount > 0
-            ? ` (${t('analysis.redactedCount', { count: res.redactedCount })})`
-            : ''
-        onDone(t('analysis.exportDone', { path: res.path ?? '' }) + redacted)
-        return
-      }
-      if (!res.cancelled && res.error) {
+      try {
+        const res = await window.api.exporter.analysis({ analysisId, format, redact })
+        if (res.ok) {
+          const redacted =
+            res.redactedCount && res.redactedCount > 0
+              ? ` (${t('analysis.redactedCount', { count: res.redactedCount })})`
+              : ''
+          onDone(t('analysis.exportDone', { path: res.path ?? '' }) + redacted)
+          return
+        }
+        if (!res.cancelled && res.error) {
+          window.api.logs
+            .write('error', 'ExportMenu', 'Export failed', { format, error: res.error })
+            .catch(() => {
+              /* Log nicht erreichbar */
+            })
+          onError(t('analysis.exportError', { error: res.error }))
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
         window.api.logs
-          .write('error', 'ExportMenu', 'Export failed', { format, error: res.error })
+          .write('error', 'ExportMenu', 'Export failed', { format, error: message })
           .catch(() => {
             /* Log nicht erreichbar */
           })
-        onError(t('analysis.exportError', { error: res.error }))
+        onError(t('analysis.exportError', { error: message }))
+      } finally {
+        setBusy(false)
       }
     },
-    [analysisId, redact, t, onStart, onDone, onError]
+    [analysisId, busy, redact, t, onStart, onDone, onError]
   )
 
   return (
     <div className="relative" ref={menuRef}>
       <button
         ref={buttonRef}
+        type="button"
+        disabled={busy}
         onClick={() => setOpen((v) => !v)}
         title={t('analysis.exportMenu')}
         aria-expanded={open}
         aria-haspopup="menu"
-        className="flex items-center gap-1.5 rounded-lg border border-brand-border px-3 py-1.5 text-xs text-brand-text-dim transition-colors hover:border-brand-cyan/30 hover:text-brand-cyan"
+        className="flex items-center gap-1.5 rounded-lg border border-brand-border px-3 py-1.5 text-xs text-brand-text-dim transition-colors hover:border-brand-cyan/30 hover:text-brand-cyan disabled:opacity-50"
       >
         <FileDown size={12} aria-hidden="true" />
         {t('analysis.exportMenu')}
@@ -101,27 +118,38 @@ export function ExportMenu({
           {EXPORT_FORMATS.map(({ format, labelKey }) => (
             <button
               key={format}
+              type="button"
               role="menuitem"
-              onClick={() => handleExport(format)}
+              onClick={() => void handleExport(format)}
               className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-start text-xs text-brand-text transition-colors hover:bg-brand-card-hover"
             >
               {t(labelKey)}
             </button>
           ))}
-          <label className="mt-1 flex cursor-pointer items-start gap-2 border-t border-brand-border px-3 pb-1 pt-2 text-xs text-brand-text-dim">
-            <input
-              type="checkbox"
-              checked={redact}
-              onChange={(e) => setRedact(e.target.checked)}
-              className="mt-0.5 accent-[color:var(--color-brand-cyan)]"
-            />
+          <button
+            type="button"
+            role="menuitemcheckbox"
+            aria-checked={redact}
+            onClick={() => setRedact(!redact)}
+            className="mt-1 flex w-full cursor-pointer items-start gap-2 border-t border-brand-border px-3 pb-1 pt-2 text-start text-xs text-brand-text-dim hover:bg-brand-card-hover"
+          >
+            <span
+              aria-hidden="true"
+              className={`mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border text-[0.625rem] font-bold ${
+                redact
+                  ? 'border-brand-cyan bg-brand-cyan text-brand-dark'
+                  : 'border-brand-border bg-transparent'
+              }`}
+            >
+              {redact ? '✓' : ''}
+            </span>
             <span>
               {t('analysis.redactBeforeExport')}
-              <span className="mt-0.5 block text-[10px] leading-snug opacity-80">
+              <span className="mt-0.5 block text-[0.6875rem] leading-snug opacity-80">
                 {t('analysis.redactBeforeExportHint')}
               </span>
             </span>
-          </label>
+          </button>
         </div>
       )}
     </div>

@@ -82,6 +82,10 @@ nsis:
 extraResources:
   - from: resources/
     to: resources/
+# worker_threads braucht echte Dateipfade ausserhalb von app.asar fuer tesseract.js + WASM-Core
+asarUnpack:
+  - '**/node_modules/tesseract.js/**'
+  - '**/node_modules/tesseract.js-core/**'
 # Update-Feed fuer electron-updater: GitHub Releases dieses Repos.
 # Gebaut wird mit --publish never; Upload erfolgt manuell via gh release create.
 publish:

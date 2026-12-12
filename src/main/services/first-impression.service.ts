@@ -3,7 +3,8 @@ import { getDb, schema } from '../db'
 import { buildFirstImpressionPrompt } from '../prompts/first-impression.prompt'
 import { extractJsonObject } from '../lib/extract-json'
 import { getSettings } from './settings.service'
-import { chatOnce } from './ollama-client.service'
+import { chatOnce, getPreferredBackgroundNumCtx } from './ollama-client.service'
+import { DEFAULT_NUM_CTX } from '../config/constants'
 import { logger } from './logger.service'
 import {
   ANALYSIS_MODES,
@@ -44,6 +45,9 @@ export function getFirstImpression(documentId: string): FirstImpression | null {
   }
 }
 
+/** Vermeidet doppelte parallele LLM-Laeufe fuer dasselbe Dokument. */
+const inFlight = new Map<string, Promise<FirstImpression | null>>()
+
 /**
  * Generate a first impression for a document. Non-blocking, non-fatal:
  * if anything fails (no model, Ollama down, JSON parse error), we log and
@@ -57,6 +61,20 @@ export async function generateFirstImpression(
   const existing = getFirstImpression(documentId)
   if (existing) return existing
 
+  const running = inFlight.get(documentId)
+  if (running) return running
+
+  const promise = runFirstImpression(documentId, model).finally(() => {
+    inFlight.delete(documentId)
+  })
+  inFlight.set(documentId, promise)
+  return promise
+}
+
+async function runFirstImpression(
+  documentId: string,
+  model: string
+): Promise<FirstImpression | null> {
   const db = getDb()
   const doc = db.select().from(schema.documents).where(eq(schema.documents.id, documentId)).get()
 
@@ -85,10 +103,13 @@ export async function generateFirstImpression(
       system: prompt.system,
       prompt: prompt.user,
       temperature: 0.1,
-      // Small context window: the entire prompt + sample fits in ~1500 tokens
-      numCtx: 2048,
+      // Kontextfenster an den laufenden Modell-Slot angleichen (mind. 8192),
+      // sonst entlaedt Ollama das Modell fuer num_ctx=2048 und laedt es bei
+      // der Analyse sofort wieder neu (~15s Pause pro Wechsel).
+      numCtx: getPreferredBackgroundNumCtx(model, DEFAULT_NUM_CTX),
       // Hard-cap output: we only need ~100 tokens of JSON
-      numPredict: 200
+      numPredict: 200,
+      background: true
     })
 
     const parsed = extractJsonObject(content)
@@ -127,11 +148,20 @@ export async function generateFirstImpression(
       createdAt: now
     }
 
-    // Upsert: delete any stale row first, then insert
-    db.delete(schema.firstImpressions)
-      .where(eq(schema.firstImpressions.documentId, documentId))
+    // Atomares Upsert per Primary Key (documentId) statt Delete+Insert.
+    db.insert(schema.firstImpressions)
+      .values(row)
+      .onConflictDoUpdate({
+        target: schema.firstImpressions.documentId,
+        set: {
+          documentType,
+          recommendedMode,
+          firstImpression,
+          modelUsed: model,
+          createdAt: now
+        }
+      })
       .run()
-    db.insert(schema.firstImpressions).values(row).run()
 
     logger.info('first-impression', 'Generated successfully', {
       documentId,

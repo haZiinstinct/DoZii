@@ -75,8 +75,8 @@ export function escapeRtf(text: string): string {
       out += '\\tab '
       continue
     }
-    // Uebrige Steuerzeichen (inkl. CR) haben in RTF nichts verloren.
-    if (cp < 32) continue
+    // Uebrige Steuerzeichen (inkl. CR und DEL) haben in RTF nichts verloren.
+    if (cp < 32 || cp === 127) continue
     if (cp < 128) {
       out += char
       continue
@@ -150,7 +150,7 @@ function renderBlocks(markdown: string, base: number): string[] {
   for (const raw of lines) {
     // Codefence-Inhalt wird woertlich durchgereicht, kein Markdown darin.
     if (code !== null) {
-      if (/^\s*```/.test(raw)) flushCode()
+      if (/^\s*```\s*$/.test(raw)) flushCode()
       else code.push(escapeRtf(raw))
       continue
     }
@@ -211,7 +211,13 @@ function renderBlocks(markdown: string, base: number): string[] {
     }
 
     const ordered = /^([ \t]*)(\d{1,3})[.)]\s+(.*)$/.exec(raw)
-    if (ordered) {
+    if (
+      ordered &&
+      // Deutsche Datumszeilen ("15. März 2026") in Briefen nicht als nummerierte Liste formatieren.
+      !/^(?:Januar|Februar|M(?:ä|ae)rz|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember)\b/i.test(
+        ordered[3]
+      )
+    ) {
       flushPara()
       out.push(
         listParagraph(
@@ -279,6 +285,10 @@ function renderInline(text: string): string {
   let out = ''
   let plain = ''
   let i = 0
+  let noMoreBacktick = false
+  let noMoreBold = false
+  let noMoreLink = false
+  let noMoreItalic = false
 
   const flush = (): void => {
     if (plain) {
@@ -290,7 +300,7 @@ function renderInline(text: string): string {
   while (i < text.length) {
     const char = text[i]
 
-    if (char === '`') {
+    if (char === '`' && !noMoreBacktick) {
       const end = text.indexOf('`', i + 1)
       if (end > i + 1) {
         flush()
@@ -299,9 +309,10 @@ function renderInline(text: string): string {
         i = end + 1
         continue
       }
+      if (end === -1) noMoreBacktick = true
     }
 
-    if (char === '*' && text[i + 1] === '*') {
+    if (char === '*' && text[i + 1] === '*' && !noMoreBold) {
       const end = text.indexOf('**', i + 2)
       if (end > i + 2) {
         flush()
@@ -309,25 +320,32 @@ function renderInline(text: string): string {
         i = end + 2
         continue
       }
+      if (end === -1) noMoreBold = true
     }
 
     // Markdown-Link: im Brief steht "Text (Adresse)" statt "[Text](Adresse)".
-    if (char === '[') {
-      const close = text.indexOf('](', i + 1)
-      const end = close === -1 ? -1 : text.indexOf(')', close + 2)
-      if (close > i + 1 && end > close + 2) {
-        flush()
-        const label = text.slice(i + 1, close)
-        const href = text.slice(close + 2, end)
-        out += renderInline(label) + (href !== label ? escapeRtf(` (${href})`) : '')
-        i = end + 1
-        continue
+    // Nur gueltig, wenn vor "](" keine fruehere "]" steht - sonst zerstoert
+    // "[Dein Name] siehe [Link](https://x.de)" den Platzhalter [Dein Name].
+    if (char === '[' && !noMoreLink) {
+      const closeBracket = text.indexOf(']', i + 1)
+      if (closeBracket === -1) {
+        noMoreLink = true
+      } else if (text[closeBracket + 1] === '(') {
+        const end = text.indexOf(')', closeBracket + 2)
+        if (closeBracket > i + 1 && end > closeBracket + 2) {
+          flush()
+          const label = text.slice(i + 1, closeBracket)
+          const href = text.slice(closeBracket + 2, end)
+          out += renderInline(label) + (href !== label ? escapeRtf(` (${href})`) : '')
+          i = end + 1
+          continue
+        }
       }
     }
 
     // Kursiv nur, wenn direkt nach dem '*' kein Leerzeichen steht - sonst
     // wurde "5 * 3 * 2" zu "5 *kursiv* 2".
-    if (char === '*' && text[i + 1] !== undefined && !/\s/.test(text[i + 1])) {
+    if (char === '*' && !noMoreItalic && text[i + 1] !== undefined && !/\s/.test(text[i + 1])) {
       const end = findClosingStar(text, i + 1)
       if (end !== -1) {
         flush()
@@ -335,6 +353,7 @@ function renderInline(text: string): string {
         i = end + 1
         continue
       }
+      noMoreItalic = true
     }
 
     plain += char

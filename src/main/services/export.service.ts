@@ -9,10 +9,12 @@ import { logger } from './logger.service'
 import { markdownToRtf } from '@shared/rtf'
 import { buildIcsCalendar, type IcsEvent } from '@shared/ics'
 import { redactText } from '@shared/redaction'
+import { stripThinking } from '@shared/strip-thinking'
 import type { Deadline, ExportFormat, ExportRequest, ExportResult } from '@shared/types'
 import { modeExportLabel } from '@shared/mode-labels'
 
 const SOURCE = 'export.service'
+const REDACTED_DOC_LABEL = 'Dokument (geschwärzt)'
 
 const FORMAT_META: Record<Exclude<ExportFormat, 'pdf'>, { ext: string; name: string }> = {
   markdown: { ext: 'md', name: 'Markdown' },
@@ -65,16 +67,17 @@ export async function exportAnalysis(
   if (!analysis) return { ok: false, error: 'Analyse nicht gefunden' }
 
   if (request.format === 'pdf') {
-    return exportAnalysisAsPdf(request.analysisId, parent, request.redact)
+    return exportAnalysisAsPdf(request.analysisId, parent, request.redact, analysis)
   }
 
   const meta = FORMAT_META[request.format]
   if (!meta) return { ok: false, error: `Unbekanntes Format: ${request.format}` }
 
   const doc = getDocumentById(analysis.documentId)
-  const docName = doc?.filename ?? 'Unbekanntes Dokument'
+  const rawDocName = doc?.filename ?? 'Unbekanntes Dokument'
+  const docName = request.redact ? REDACTED_DOC_LABEL : rawDocName
 
-  let body = analysis.result
+  let body = stripThinking(analysis.result)
   let redactedCount = 0
   if (request.redact) {
     const redacted = redactText(body)

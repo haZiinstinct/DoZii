@@ -26,6 +26,8 @@ Antworte AUSSCHLIESSLICH mit einem \`\`\`json-Block in genau diesem Format:
 
 Felder:
 - kind: widerspruch | einspruch | klage | zahlung | widerruf | kuendigung | mitwirkung | sonstige
+  - "einspruch" bei Bussgeldbescheid (OWiG, 2 Wochen) oder Steuerbescheid (Finanzamt/AO, 1 Monat)
+  - "widerspruch" bei Behoerden-/Verwaltungsbescheid (Jobcenter, Amt, Krankenkasse, Stadt)
 - label: kurze Bezeichnung fuer die Anzeige, max. 60 Zeichen
 - startDateIso: Bezugsdatum der Frist (Bescheid-, Rechnungs-, Zustelldatum) als YYYY-MM-DD, sonst null
 - startDateQuote: die Textstelle, aus der das Startdatum stammt, sonst null
@@ -37,6 +39,7 @@ Felder:
 
 Harte Regeln:
 - NICHT RECHNEN. Addiere nichts, schaetze kein Enddatum, leite kein Datum aus einer Frist ab. explicitDueDateIso wird nur woertlich uebernommen, niemals berechnet.
+- Zukunfts-Ereignisse NICHT vom Bescheiddatum rechnen: haengt eine Frist an "nach Rechtskraft", "nach Bestandskraft" oder "nach Eintritt" und nennt kein festes Enddatum, dann KEINEN Anker ausgeben.
 - Ohne woertliches Zitat kein Anker. Lieber KEINE Frist als eine erfundene.
 - Nur Fristen, die wirklich im Text stehen. Ergaenze nichts aus allgemeinem Rechtswissen.
 - Datumsangaben normalisieren: "15.03.2026" -> "2026-03-15", "15. Maerz 2026" -> "2026-03-15". Unklar oder unvollstaendig -> null.

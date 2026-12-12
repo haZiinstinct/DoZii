@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef } from 'react'
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { buildHighlightSegments } from '@/lib/highlight'
 import type { HighlightQuery, HighlightSpan } from '@/lib/highlight'
@@ -74,7 +74,7 @@ interface RenderSegment {
   } | null
 }
 
-export function HighlightedDocument({
+export const HighlightedDocument = memo(function HighlightedDocument({
   documentText,
   queries,
   activeId,
@@ -139,6 +139,7 @@ export function HighlightedDocument({
   return (
     <div
       ref={containerRef}
+      dir="auto"
       role="region"
       aria-label={t('results.evidence.regionLabel')}
       tabIndex={0}
@@ -180,4 +181,4 @@ export function HighlightedDocument({
       })}
     </div>
   )
-}
+})

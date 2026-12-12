@@ -56,17 +56,22 @@ const urgencyConfig: Record<
   }
 }
 
+const dateFormatCache = new Map<string, Intl.DateTimeFormat>()
+
 /**
  * Lokalisiertes Datum. `new Date('2026-03-15')` liest ISO als UTC-Mitternacht -
  * westlich von Greenwich waere das Ergebnis der Vortag. Darum die Datumsteile
- * einzeln in die lokale Zeitzone setzen.
+ * einzeln in die lokale Zeitzone setzen. DateTimeFormat wird pro Locale gecacht.
  */
 function formatDate(iso: string, locale: string): string {
   const parts = parseIsoDate(iso)
   if (!parts) return iso
-  return new Intl.DateTimeFormat(locale, { dateStyle: 'long' }).format(
-    new Date(parts.year, parts.month - 1, parts.day)
-  )
+  let fmt = dateFormatCache.get(locale)
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat(locale, { dateStyle: 'long' })
+    dateFormatCache.set(locale, fmt)
+  }
+  return fmt.format(new Date(parts.year, parts.month - 1, parts.day))
 }
 
 export function DeadlineCard({ deadline, todayIso, onAddToCalendar }: Props): React.ReactElement {
@@ -98,11 +103,11 @@ export function DeadlineCard({ deadline, todayIso, onAddToCalendar }: Props): Re
           {config.icon}
           {t(config.labelKey)}
         </span>
-        <span className="rounded-lg border border-brand-border bg-brand-darker/60 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-brand-text-dim">
+        <span className="rounded-lg border border-brand-border bg-brand-darker/60 px-2 py-0.5 text-[0.6875rem] font-semibold uppercase tracking-wider text-brand-text-dim">
           {t(`deadlines.kinds.${deadline.kind}`)}
         </span>
         {deadline.confidence === 'low' && (
-          <span className="inline-flex items-center gap-1 rounded-lg border border-brand-amber/30 bg-brand-amber/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-brand-amber">
+          <span className="inline-flex items-center gap-1 rounded-lg border border-brand-amber/30 bg-brand-amber/10 px-2 py-0.5 text-[0.6875rem] font-semibold uppercase tracking-wider text-brand-amber">
             <HelpCircle size={10} aria-hidden="true" />
             {t('deadlines.uncertain')}
           </span>
@@ -124,7 +129,10 @@ export function DeadlineCard({ deadline, todayIso, onAddToCalendar }: Props): Re
       </p>
 
       {deadline.quote && (
-        <blockquote className="mt-3 border-s-2 border-brand-cyan/40 ps-3 text-sm italic text-brand-text-dim">
+        <blockquote
+          dir="auto"
+          className="mt-3 border-s-2 border-brand-cyan/40 ps-3 text-sm italic text-brand-text-dim"
+        >
           &quot;{deadline.quote}&quot;
         </blockquote>
       )}

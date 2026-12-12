@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from 'react'
+import { memo, useId, useMemo, useState } from 'react'
 import {
   AlertOctagon,
   AlertTriangle,
@@ -129,7 +129,7 @@ function RiskHero({
         <p className="text-xs font-semibold uppercase tracking-wider text-brand-text-dim">
           {t('results.contract.risk')}
         </p>
-        <span className="ms-auto rounded-lg border border-brand-border bg-brand-darker/60 px-2 py-0.5 font-mono text-[10px] uppercase text-brand-text-dim">
+        <span className="ms-auto rounded-lg border border-brand-border bg-brand-darker/60 px-2 py-0.5 font-mono text-[0.6875rem] uppercase text-brand-text-dim">
           {documentType}
         </span>
       </div>
@@ -163,17 +163,22 @@ function KeyTermsBlock({ terms }: { terms: ContractKeyTerm[] }): React.ReactElem
             key={idx}
             className="rounded-xl border border-brand-border bg-brand-darker/40 p-4 text-start"
           >
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-brand-text-dim">
+            <p className="text-[0.6875rem] font-semibold uppercase tracking-wider text-brand-text-dim">
               {term.label}
             </p>
-            <p className="mt-1 font-mono text-sm text-brand-text-bright">{term.value}</p>
+            <p dir="auto" className="mt-1 font-mono text-sm text-brand-text-bright">
+              {term.value}
+            </p>
             {term.quote && (
-              <blockquote className="mt-2 border-s-2 border-brand-cyan/40 ps-3 text-xs italic text-brand-text-dim">
+              <blockquote
+                dir="auto"
+                className="mt-2 border-s-2 border-brand-cyan/40 ps-3 text-xs italic text-brand-text-dim"
+              >
                 &quot;{term.quote}&quot;
               </blockquote>
             )}
             {!term.verified && (
-              <span className="mt-2 inline-flex items-center gap-1 rounded-lg bg-brand-amber/10 px-2 py-0.5 text-[10px] font-semibold text-brand-amber">
+              <span className="mt-2 inline-flex items-center gap-1 rounded-lg bg-brand-amber/10 px-2 py-0.5 text-[0.6875rem] font-semibold text-brand-amber">
                 <AlertTriangle size={10} aria-hidden="true" />
                 {t('results.contract.unverifiedBadge')}
               </span>
@@ -211,12 +216,12 @@ function ClauseCard({
           {t(sev.labelKey)}
         </span>
         {clause.category && (
-          <span className="rounded-lg border border-brand-border bg-brand-darker/60 px-2 py-0.5 font-mono text-[10px] uppercase text-brand-text-dim">
+          <span className="rounded-lg border border-brand-border bg-brand-darker/60 px-2 py-0.5 font-mono text-[0.6875rem] uppercase text-brand-text-dim">
             {clause.category}
           </span>
         )}
         {!clause.verified && (
-          <span className="inline-flex items-center gap-1 rounded-lg bg-brand-amber/10 px-2 py-0.5 text-[10px] font-semibold text-brand-amber">
+          <span className="inline-flex items-center gap-1 rounded-lg bg-brand-amber/10 px-2 py-0.5 text-[0.6875rem] font-semibold text-brand-amber">
             <AlertTriangle size={10} aria-hidden="true" />
             {t('results.contract.unverifiedBadge')}
           </span>
@@ -226,18 +231,21 @@ function ClauseCard({
       {clause.title && <h4 className="text-sm font-bold text-brand-text-bright">{clause.title}</h4>}
 
       {clause.side && (
-        <p className="mt-0.5 text-[10px] uppercase tracking-wider text-brand-text-dim">
+        <p className="mt-0.5 text-[0.6875rem] uppercase tracking-wider text-brand-text-dim">
           {t('results.contract.forSide', { side: clause.side })}
         </p>
       )}
 
       {clause.quote && (
-        <blockquote className="my-2 border-s-2 border-brand-cyan/40 ps-3 text-sm italic text-brand-text">
+        <blockquote
+          dir="auto"
+          className="my-2 border-s-2 border-brand-cyan/40 ps-3 text-sm italic text-brand-text"
+        >
           &quot;{clause.quote}&quot;
         </blockquote>
       )}
 
-      {(hasDetails || (onShowInText && clause.quote)) && (
+      {(hasDetails || (onShowInText && clause.verified && clause.quote)) && (
         <div className="mt-3 flex flex-wrap items-center gap-2">
           {hasDetails && (
             <button
@@ -255,7 +263,7 @@ function ClauseCard({
               {expanded ? t('results.contract.detailsHide') : t('results.contract.detailsShow')}
             </button>
           )}
-          {onShowInText && clause.quote && (
+          {onShowInText && clause.verified && clause.quote && (
             <button
               type="button"
               onClick={() => onShowInText(clause.quote)}
@@ -276,7 +284,7 @@ function ClauseCard({
         >
           {clause.plain && (
             <div>
-              <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-brand-cyan">
+              <p className="mb-1 text-[0.6875rem] font-semibold uppercase tracking-wider text-brand-cyan">
                 {t('results.contract.plainMeaning')}
               </p>
               <p className="text-sm text-brand-text">{clause.plain}</p>
@@ -284,7 +292,7 @@ function ClauseCard({
           )}
           {clause.why && (
             <div>
-              <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-brand-text-dim">
+              <p className="mb-1 text-[0.6875rem] font-semibold uppercase tracking-wider text-brand-text-dim">
                 {t('results.contract.why')}
               </p>
               <p className="text-sm text-brand-text">{clause.why}</p>
@@ -292,7 +300,7 @@ function ClauseCard({
           )}
           {clause.typical && (
             <div>
-              <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-brand-text-dim">
+              <p className="mb-1 text-[0.6875rem] font-semibold uppercase tracking-wider text-brand-text-dim">
                 {t('results.contract.typical')}
               </p>
               <p className="text-sm text-brand-text-dim">{clause.typical}</p>
@@ -300,7 +308,7 @@ function ClauseCard({
           )}
           {clause.askFor && (
             <div className="rounded-lg border border-brand-amber/30 bg-brand-amber/5 p-3">
-              <p className="mb-1 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-brand-amber">
+              <p className="mb-1 flex items-center gap-1 text-[0.6875rem] font-semibold uppercase tracking-wider text-brand-amber">
                 <Lightbulb size={10} aria-hidden="true" />
                 {t('results.contract.askFor')}
               </p>
@@ -333,7 +341,7 @@ function MissingBlock({ missing }: { missing: ContractMissing[] }): React.ReactE
                 <p className="mt-0.5 text-xs text-brand-text-dim">{m.implication}</p>
               )}
             </div>
-            <span className="rounded-lg border border-brand-red/20 bg-brand-red/10 px-2 py-0.5 text-[10px] font-semibold uppercase text-brand-red">
+            <span className="rounded-lg border border-brand-red/20 bg-brand-red/10 px-2 py-0.5 text-[0.6875rem] font-semibold uppercase text-brand-red">
               {t(`severity.${m.importance}`)}
             </span>
           </li>
@@ -359,7 +367,7 @@ function PartiesBlock({ parties }: { parties: ContractParty[] }): React.ReactEle
             key={idx}
             className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-s-2 border-brand-border ps-3"
           >
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-brand-text-dim">
+            <span className="text-[0.6875rem] font-semibold uppercase tracking-wider text-brand-text-dim">
               {p.role}
             </span>
             <span className="text-sm text-brand-text">{p.name}</span>
@@ -410,19 +418,19 @@ function KlauselRadar({
                   {t(`results.contract.radar.${f.id}`)}
                 </span>
                 {f.law && (
-                  <span className="rounded-lg border border-brand-border bg-brand-darker/60 px-2 py-0.5 font-mono text-[10px] text-brand-text-dim">
+                  <span className="rounded-lg border border-brand-border bg-brand-darker/60 px-2 py-0.5 font-mono text-[0.6875rem] text-brand-text-dim">
                     {f.law}
                   </span>
                 )}
               </div>
-              <p className="text-xs italic leading-relaxed text-brand-text">
+              <p dir="auto" className="text-xs italic leading-relaxed text-brand-text">
                 &bdquo;{f.quote}&ldquo;
               </p>
               {onShowInText && (
                 <button
                   type="button"
                   onClick={() => onShowInText(f.quote)}
-                  className="mt-2 text-[11px] text-brand-text-dim underline underline-offset-2 hover:text-brand-text"
+                  className="mt-2 text-[0.6875rem] text-brand-text-dim underline underline-offset-2 hover:text-brand-text"
                 >
                   {t('results.contract.showInText')}
                 </button>
@@ -435,7 +443,11 @@ function KlauselRadar({
   )
 }
 
-export function ContractCheck({ result, onShowInText, documentText }: Props): React.ReactElement {
+export const ContractCheck = memo(function ContractCheck({
+  result,
+  onShowInText,
+  documentText
+}: Props): React.ReactElement {
   const { t } = useTranslation()
 
   const radarFindings = useMemo(
@@ -588,4 +600,4 @@ export function ContractCheck({ result, onShowInText, documentText }: Props): Re
       )}
     </div>
   )
-}
+})

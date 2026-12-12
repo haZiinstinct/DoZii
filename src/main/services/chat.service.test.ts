@@ -49,4 +49,11 @@ describe('trimHistory', () => {
     expect(messages.map((m) => m.role)).toEqual(['system', 'user'])
     expect(messages[1].content).toHaveLength(500)
   })
+
+  it('loescht bei langem Dokument (>8 KB im System-Prompt) den Chat-Verlauf NICHT', () => {
+    const bigDocSys = { role: 'system', content: 'D'.repeat(20_000) }
+    const messages = [bigDocSys, msg('user', 100), msg('assistant', 200), msg('user', 100)]
+    trimHistory(messages, 8_000)
+    expect(messages).toHaveLength(4)
+  })
 })

@@ -16,9 +16,9 @@ import {
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { daysUntil, effectiveDueIso } from '@shared/deadline-calc'
-import { toIsoDate } from '@shared/german-holidays'
 import type { DeadlineWithDocument } from '@shared/types'
 import { useOllamaStatus } from '@/hooks/useOllamaStatus'
+import { useTodayIso } from '@/hooks/useTodayIso'
 import { HardwareIndicator } from './HardwareIndicator'
 
 interface NavItem {
@@ -74,15 +74,6 @@ function urgencyFor(daysLeft: number): SidebarUrgency {
   return 'ok'
 }
 
-/**
- * Heutiger Tag als ISO-Datum in lokaler Zeit. `toISOString()` waere oestlich
- * von Greenwich abends schon der Folgetag - und damit eine Frist zu wenig.
- */
-function localTodayIso(): string {
-  const now = new Date()
-  return toIsoDate(now.getFullYear(), now.getMonth() + 1, now.getDate())
-}
-
 interface NextDeadlineProps {
   deadline: DeadlineWithDocument
   todayIso: string
@@ -113,7 +104,7 @@ function NextDeadline({
 
   return (
     <div className="border-t border-brand-border p-3">
-      <h2 className="mb-2 flex items-center gap-2 px-1 text-[11px] font-semibold uppercase tracking-wider text-brand-text-dim">
+      <h2 className="mb-2 flex items-center gap-2 px-1 text-[0.6875rem] font-semibold uppercase tracking-wider text-brand-text-dim">
         <CalendarClock size={12} aria-hidden="true" />
         {t('deadlines.title')}
       </h2>
@@ -128,7 +119,7 @@ function NextDeadline({
           >
             {/* Dringlichkeit steht zusaetzlich als Text da - Farbe allein reicht nicht. */}
             <span
-              className={`inline-flex items-center gap-1 rounded-lg border px-1.5 py-0.5 text-[10px] font-semibold ${style.badge}`}
+              className={`inline-flex items-center gap-1 rounded-lg border px-1.5 py-0.5 text-[0.6875rem] font-semibold ${style.badge}`}
             >
               {style.icon}
               {t(style.labelKey)}
@@ -157,7 +148,7 @@ export function Sidebar() {
   const { t } = useTranslation()
   const { connected, model, installed, starting, startError, startOllama } = useOllamaStatus()
   const [deadlines, setDeadlines] = useState<DeadlineWithDocument[]>([])
-  const [todayIso, setTodayIso] = useState<string>(localTodayIso)
+  const todayIso = useTodayIso()
 
   useEffect(() => {
     let active = true
@@ -166,9 +157,6 @@ export function Sidebar() {
       try {
         const upcoming = await window.api.deadlines.upcoming()
         if (!active) return
-        // Bei jedem Laden neu bestimmen, damit die Sidebar ueber Mitternacht
-        // hinweg nicht auf dem gestrigen Tag haengen bleibt.
-        setTodayIso(localTodayIso())
         setDeadlines(upcoming)
       } catch {
         if (active) setDeadlines([])
@@ -192,13 +180,17 @@ export function Sidebar() {
     () =>
       deadlines
         .filter((d) => effectiveDueIso(d.dueDateIso, d.latestDueDateIso, todayIso) >= todayIso)
-        .sort((a, b) => a.dueDateIso.localeCompare(b.dueDateIso)),
+        .sort((a, b) =>
+          effectiveDueIso(a.dueDateIso, a.latestDueDateIso, todayIso).localeCompare(
+            effectiveDueIso(b.dueDateIso, b.latestDueDateIso, todayIso)
+          )
+        ),
     [deadlines, todayIso]
   )
   const nextDeadline: DeadlineWithDocument | undefined = openDeadlines[0]
 
   return (
-    <aside className="flex w-[260px] flex-col border-e border-brand-border bg-brand-darker">
+    <aside className="flex w-64 shrink-0 flex-col overflow-y-auto border-e border-brand-border bg-brand-darker">
       <nav className="flex flex-1 flex-col gap-1 p-3 pt-4">
         {navItems.map((item) => {
           const isActive =
@@ -206,6 +198,8 @@ export function Sidebar() {
           return (
             <button
               key={item.path}
+              type="button"
+              aria-current={isActive ? 'page' : undefined}
               onClick={() => navigate(item.path)}
               className={`flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium transition-all duration-200 ${
                 isActive

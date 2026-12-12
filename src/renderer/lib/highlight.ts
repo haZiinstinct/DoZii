@@ -44,8 +44,8 @@ const MIN_QUOTE_CHARS = 4
 /** Ab dieser Laenge darf ersatzweise nur der Zitatanfang gesucht werden. */
 const PREFIX_FALLBACK_MIN_CHARS = 40
 
-/** Typografische Anfuehrungszeichen/Apostrophe auf gerade Zeichen ziehen. */
-const QUOTE_REPLACEMENTS: Record<string, string> = {
+/** Typografische Anfuehrungszeichen, Apostrophe und Gedankenstriche vereinheitlichen. */
+const CHAR_REPLACEMENTS: Record<string, string> = {
   '\u201E': '"',
   '\u201C': '"',
   '\u201D': '"',
@@ -60,10 +60,39 @@ const QUOTE_REPLACEMENTS: Record<string, string> = {
   '\u2039': "'",
   '\u203A': "'",
   '\u02BC': "'",
-  '\u2032': "'"
+  '\u2032': "'",
+  '\u2010': '-',
+  '\u2011': '-',
+  '\u2012': '-',
+  '\u2013': '-',
+  '\u2014': '-',
+  '\u2015': '-',
+  '\u2212': '-'
 }
 
-const WHITESPACE = /\s/
+const UMLAUT_FOLD: Record<string, string> = {
+  ä: 'ae',
+  ö: 'oe',
+  ü: 'ue',
+  ß: 'ss'
+}
+
+function isWhitespaceCode(code: number): boolean {
+  return (
+    code === 0x20 ||
+    code === 0x09 ||
+    code === 0x0a ||
+    code === 0x0d ||
+    code === 0x0b ||
+    code === 0x0c ||
+    code === 0x00a0 ||
+    code === 0xfeff ||
+    (code >= 0x2000 && code <= 0x200a) ||
+    code === 0x202f ||
+    code === 0x205f ||
+    code === 0x3000
+  )
+}
 
 interface NormalizedText {
   text: string
@@ -72,66 +101,91 @@ interface NormalizedText {
 }
 
 /**
- * Prueft, ob an `hyphenIndex` eine Silbentrennung am Zeilenende steht, also
- * hinter dem Bindestrich (ausser Leerzeichen/Tabs) ein Umbruch folgt.
+ * Prueft, ob an `hyphenIndex` eine echte Silbentrennung am Zeilenende steht:
+ * Buchstabe vor dem Bindestrich, danach optional Leerzeichen/Tabs, genau EIN
+ * Zeilenumbruch (keine Leerzeile) und ein Kleinbuchstabe auf der Folgezeile.
+ * Dadurch werden "Widerspruchs- \nund Klagefrist", "E-Mail-\nAdresse" und
+ * "Ende -\n\nAbsatz" nicht beschaedigt.
  */
-function isHyphenLineBreak(input: string, hyphenIndex: number): boolean {
-  for (let i = hyphenIndex + 1; i < input.length; i++) {
-    const ch = input[i]
-    if (ch === '\n' || ch === '\r') return true
-    if (ch === ' ' || ch === '\t') continue
-    return false
+function findHyphenLineBreakEnd(input: string, hyphenIndex: number): number {
+  if (hyphenIndex === 0) return -1
+  const prev = input[hyphenIndex - 1]
+  if (!/\p{L}/u.test(prev)) return -1
+
+  let i = hyphenIndex + 1
+  while (i < input.length && (input[i] === ' ' || input[i] === '\t')) i++
+  if (i >= input.length) return -1
+
+  if (input[i] === '\r') {
+    i++
+    if (input[i] === '\n') i++
+  } else if (input[i] === '\n') {
+    i++
+  } else {
+    return -1
   }
-  return false
+
+  while (i < input.length && (input[i] === ' ' || input[i] === '\t')) i++
+  if (i >= input.length || input[i] === '\n' || input[i] === '\r') return -1
+  // Nur Kleinbuchstabe auf der Folgezeile -> echte Silbentrennung ("Ver-\ntrag").
+  if (!/\p{Ll}/u.test(input[i])) return -1
+  return i
 }
 
 /**
  * Ein einziger Durchlauf, der gleichzeitig normalisiert und die Index-Map
- * aufbaut. Normalisierung: Kleinschreibung, Whitespace-Folgen zu einem
- * Leerzeichen, weiche Trennstriche und Trennstrich-vor-Umbruch entfernt,
- * Anfuehrungszeichen vereinheitlicht.
+ * aufbaut. Optional mit Umlaut-Faltung (`foldUmlauts: true`) als Fallback fuer
+ * ASCII-Zitate kleiner Modelle ("koennen" -> "können").
  */
-function normalizeWithMap(input: string): NormalizedText {
+function normalizeWithMap(input: string, foldUmlauts = false): NormalizedText {
   const chars: string[] = []
   const map: number[] = []
 
   for (let i = 0; i < input.length; i++) {
     const ch = input[i]
+    const code = ch.charCodeAt(0)
 
     // Weicher Trennstrich verschwindet spurlos.
-    if (ch === '\u00AD') continue
+    if (code === 0x00ad) continue
 
-    // Silbentrennung am Zeilenende ("Ver-\ntrag" -> "vertrag"): Bindestrich,
-    // Umbruch und die Einrueckung der Folgezeile fallen weg.
-    if ((ch === '-' || ch === '\u2010') && isHyphenLineBreak(input, i)) {
-      let j = i + 1
-      while (j < input.length && WHITESPACE.test(input[j])) j++
-      i = j - 1
-      continue
+    // Silbentrennung am Zeilenende ("Ver-\ntrag" -> "vertrag")
+    if (ch === '-' || ch === '\u2010') {
+      const nextWordStart = findHyphenLineBreakEnd(input, i)
+      if (nextWordStart !== -1) {
+        i = nextWordStart - 1
+        continue
+      }
     }
 
-    if (WHITESPACE.test(ch)) {
+    if (isWhitespaceCode(code)) {
       chars.push(' ')
       map.push(i)
       let j = i + 1
-      while (j < input.length && WHITESPACE.test(input[j])) j++
+      while (j < input.length && isWhitespaceCode(input.charCodeAt(j))) j++
       i = j - 1
       continue
     }
 
-    const replacement = QUOTE_REPLACEMENTS[ch]
+    const replacement = CHAR_REPLACEMENTS[ch]
     if (replacement !== undefined) {
       chars.push(replacement)
       map.push(i)
       continue
     }
 
-    // toLowerCase kann aus einem Zeichen mehrere machen (z.B. 'İ'), deshalb
-    // wird pro erzeugtem Zeichen ein Map-Eintrag geschrieben.
     const lower = ch.toLowerCase()
     for (let k = 0; k < lower.length; k++) {
-      chars.push(lower[k])
-      map.push(i)
+      const lc = lower[k]
+      const folded = foldUmlauts ? UMLAUT_FOLD[lc] : undefined
+      if (folded) {
+        for (let f = 0; f < folded.length; f++) {
+          chars.push(folded[f])
+          map.push(i)
+        }
+      } else {
+        chars.push(lc)
+        map.push(i)
+      }
     }
   }
 
@@ -144,9 +198,10 @@ function normalizeWithMap(input: string): NormalizedText {
  */
 function findInNormalized(
   normalized: NormalizedText,
-  quote: string
+  quote: string,
+  foldUmlauts = false
 ): { start: number; end: number } | null {
-  const needle = normalizeWithMap(quote).text.trim()
+  const needle = normalizeWithMap(quote, foldUmlauts).text.trim()
   if (needle.length < MIN_QUOTE_CHARS) return null
 
   let at = normalized.text.indexOf(needle)
@@ -180,7 +235,10 @@ export function findQuoteRange(
   quote: string
 ): { start: number; end: number } | null {
   if (documentText.length === 0 || quote.length === 0) return null
-  return findInNormalized(normalizeWithMap(documentText), quote)
+  return (
+    findInNormalized(normalizeWithMap(documentText, false), quote, false) ??
+    findInNormalized(normalizeWithMap(documentText, true), quote, true)
+  )
 }
 
 /**
@@ -196,18 +254,27 @@ export function buildHighlightSegments(
   if (documentText.length === 0) return []
   if (queries.length === 0) return [{ text: documentText, spans: [] }]
 
-  // Nur EINE Normalisierung pro Aufruf - bei 200k Zeichen und 60 Zitaten
-  // waere ein Durchlauf je Zitat mit Abstand der teuerste Teil.
-  const normalized = normalizeWithMap(documentText)
+  // Nur EINE Normalisierung pro Aufruf; Umlaut-Faltung lazy erst bei Miss.
+  const normalized = normalizeWithMap(documentText, false)
+  let foldedNormalized: NormalizedText | null = null
 
   const spans: HighlightSpan[] = []
   for (const query of queries) {
-    const range = findInNormalized(normalized, query.quote)
+    let range = findInNormalized(normalized, query.quote, false)
+    if (!range) {
+      foldedNormalized ??= normalizeWithMap(documentText, true)
+      range = findInNormalized(foldedNormalized, query.quote, true)
+    }
     if (!range) continue
     spans.push({ id: query.id, start: range.start, end: range.end, severity: query.severity })
   }
 
   if (spans.length === 0) return [{ text: documentText, spans: [] }]
+
+  // Einmal vorab sortieren statt in jeder Segment-Iteration mit localeCompare -> O(S log S).
+  spans.sort(
+    (a, b) => a.start - b.start || b.end - a.end || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+  )
 
   // Zwischen zwei benachbarten Span-Grenzen aendert sich die Menge aktiver
   // Spans nicht - genau das sind die Segmentgrenzen.
@@ -222,11 +289,7 @@ export function buildHighlightSegments(
   for (let i = 0; i < sorted.length - 1; i++) {
     const from = sorted[i]
     const to = sorted[i + 1]
-    const active = spans
-      .filter((span) => span.start <= from && span.end >= to)
-      // Aeusserer Span zuerst, damit die UI schachteln kann; die id ist der
-      // Stabilitaetsanker bei deckungsgleichen Zitaten.
-      .sort((a, b) => a.start - b.start || b.end - a.end || a.id.localeCompare(b.id))
+    const active = spans.filter((span) => span.start <= from && span.end >= to)
     segments.push({ text: documentText.slice(from, to), spans: active })
   }
 

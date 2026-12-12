@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from 'react'
+import { memo, useEffect, useId, useMemo, useState } from 'react'
 import {
   AlertTriangle,
   Check,
@@ -65,7 +65,7 @@ function placeholderLabel(token: string): string {
   return token.replace(/^\[/, '').replace(/\]$/, '')
 }
 
-export function LetterView({ result, onCopy }: Props): React.ReactElement {
+export const LetterView = memo(function LetterView({ result, onCopy }: Props): React.ReactElement {
   const { t } = useTranslation()
   const [values, setValues] = useState<Record<string, string>>({})
   const [checked, setChecked] = useState<Set<number>>(new Set())
@@ -93,6 +93,16 @@ export function LetterView({ result, onCopy }: Props): React.ReactElement {
     const open = new Set(openTokens)
     return fillText(result.subject, values, open)
   }, [result.subject, values, openTokens])
+
+  const highlightedSubject = useMemo(
+    () => highlightOpen(filledSubject, openTokens),
+    [filledSubject, openTokens]
+  )
+
+  const highlightedBody = useMemo(
+    () => highlightOpen(filledBody, openTokens),
+    [filledBody, openTokens]
+  )
 
   const handleCopy = (): void => {
     onCopy?.(filledBody)
@@ -187,11 +197,11 @@ export function LetterView({ result, onCopy }: Props): React.ReactElement {
       <div className="rounded-2xl border border-brand-border bg-brand-card p-8 sm:p-10">
         <div className="mb-6 flex flex-wrap items-start justify-between gap-3 border-b border-brand-border pb-4">
           <div className="min-w-0">
-            <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-brand-text-dim">
+            <p className="mb-1 text-[0.6875rem] font-semibold uppercase tracking-wider text-brand-text-dim">
               {t('results.letter.subject')}
             </p>
-            <p className="select-text text-base font-semibold text-brand-text-bright">
-              {highlightOpen(filledSubject, openTokens)}
+            <p dir="auto" className="select-text text-base font-semibold text-brand-text-bright">
+              {highlightedSubject}
             </p>
           </div>
           <button
@@ -213,11 +223,14 @@ export function LetterView({ result, onCopy }: Props): React.ReactElement {
           </button>
         </div>
 
-        <p className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-brand-text-dim">
+        <p className="mb-2 text-[0.6875rem] font-semibold uppercase tracking-wider text-brand-text-dim">
           {t('results.letter.body')}
         </p>
-        <div className="select-text whitespace-pre-wrap text-sm leading-7 text-brand-text">
-          {highlightOpen(filledBody, openTokens)}
+        <div
+          dir="auto"
+          className="select-text whitespace-pre-wrap text-sm leading-7 text-brand-text"
+        >
+          {highlightedBody}
         </div>
       </div>
 
@@ -305,4 +318,4 @@ export function LetterView({ result, onCopy }: Props): React.ReactElement {
       )}
     </div>
   )
-}
+})

@@ -13,7 +13,7 @@ import { createFence, type DocumentFence } from './document-fence'
  * Kuendigungsfristen, Preisanpassung und Gerichtsstand.
  */
 
-const COMMON_RULES = `# HARTE REGELN
+const COMMON_RULES_DE = `# HARTE REGELN
 
 1. **KEINE NEUEN FAKTEN**: Du fasst ausschliesslich zusammen, was in den Teilergebnissen
    steht. Nichts ergaenzen, nichts ausschmuecken, nichts "sinnvoll vervollstaendigen".
@@ -26,15 +26,36 @@ const COMMON_RULES = `# HARTE REGELN
 5. **FORMAT EXAKT BEIBEHALTEN**: Die Ausgabe hat genau dieselbe Struktur wie ein einzelnes
    Teilergebnis. Kein Vorwort, kein Nachwort, keine Meta-Bemerkung ueber die Abschnitte.`
 
+const COMMON_RULES_EN = `# HARD RULES
+
+1. **NO NEW FACTS**: Synthesize ONLY what is stated in the partial results.
+   Do not add, embellish, or invent missing details.
+2. **KEEP QUOTES VERBATIM**: Copy quotes character-for-character from the partial results.
+   Never shorten or paraphrase them.
+3. **MERGE DUPLICATES**: The same finding from two sections becomes ONE finding.
+   If sections contradict each other, state both variants instead of picking one.
+4. **OMIT NOTHING**: Every substantive finding from the partial results must appear in
+   the merged result unless it is an exact duplicate.
+5. **KEEP FORMAT EXACT**: The output has the exact same structure as a single partial result.
+   No intro, no outro, no meta-commentary about chunks or sections.`
+
+const JSON_ENUM_OVERRIDE = `
+
+# ENUM VALUES (OVERRIDES THE INSTRUCTION ABOVE)
+For THIS task the "severity" field uses exactly "red", "yellow" or "green" - never "high", "medium" or "low".
+"importance" uses "high", "medium", "low". "level" in overallRisk uses "low", "medium", "high".
+These are data values, not prose: never translate them.`
+
 /**
  * Die Teilergebnisse stammen vom Modell und enthalten Zitate aus dem Dokument -
  * also Text, dem nicht zu trauen ist. Deshalb ebenfalls hinter Markern.
  */
-function joinParts(parts: string[], fence: DocumentFence): string {
+function joinParts(parts: string[], fence: DocumentFence, isGerman: boolean): string {
   return parts
-    .map(
-      (part, index) =>
-        `Teilergebnis ${index + 1} von ${parts.length}:\n${fence.wrap(part, `TEIL${index + 1}`)}`
+    .map((part, index) =>
+      isGerman
+        ? `Teilergebnis ${index + 1} von ${parts.length}:\n${fence.wrap(part, `TEIL${index + 1}`)}`
+        : `Partial result ${index + 1} of ${parts.length}:\n${fence.wrap(part, `PART${index + 1}`)}`
     )
     .join('\n\n')
 }
@@ -48,19 +69,30 @@ export function buildMarkdownReducePrompt(
   language: string,
   formatReminder: string
 ): PromptPair {
-  const system = `Du fuehrst Teilanalysen eines einzigen langen Dokuments zu einer einzigen Analyse zusammen.
+  const isGerman = language === 'de'
+  const system = isGerman
+    ? `Du fuehrst Teilanalysen eines einzigen langen Dokuments zu einer einzigen Analyse zusammen.
 
-${COMMON_RULES}
+${COMMON_RULES_DE}
 
 # AUSGABEFORMAT
 
 ${formatReminder}`
+    : `You merge partial analyses of a single long document into one unified analysis.
+
+${COMMON_RULES_EN}
+
+# OUTPUT FORMAT
+
+${formatReminder}`
 
   const fence = createFence(...parts)
-  const user = `Hier sind die Teilergebnisse desselben Dokuments. Fasse sie zu EINER Analyse im vorgegebenen Format zusammen:\n\n${joinParts(parts, fence)}`
+  const user = isGerman
+    ? `Hier sind die Teilergebnisse desselben Dokuments. Fasse sie zu EINER Analyse im vorgegebenen Format zusammen:\n\n${joinParts(parts, fence, true)}`
+    : `Here are the partial results of the same document. Merge them into ONE analysis in the required format:\n\n${joinParts(parts, fence, false)}`
 
   return {
-    system: `${withLanguageDirective(system, language)}\n\n${fence.rule(language === 'de' ? 'de' : 'en')}`,
+    system: `${withLanguageDirective(system, language)}\n\n${fence.rule(isGerman ? 'de' : 'en')}`,
     user
   }
 }
@@ -70,9 +102,11 @@ ${formatReminder}`
  * die Gesamtbewertung neu gebildet.
  */
 export function buildJsonReducePrompt(parts: string[], language: string): PromptPair {
-  const system = `Du fuehrst JSON-Teilergebnisse eines einzigen langen Vertrags zu einem JSON zusammen.
+  const isGerman = language === 'de'
+  const system = isGerman
+    ? `Du fuehrst JSON-Teilergebnisse eines einzigen langen Vertrags zu einem JSON zusammen.
 
-${COMMON_RULES}
+${COMMON_RULES_DE}
 
 # ZUSAMMENFUEHRUNG IM DETAIL
 
@@ -91,12 +125,37 @@ ${COMMON_RULES}
 
 Antworte AUSSCHLIESSLICH mit einem einzigen \`\`\`json-Block im exakt selben Schema wie die
 Teilergebnisse. Kein Text davor oder danach.`
+    : `You merge partial JSON results of a single long contract into one unified JSON object.
+
+${COMMON_RULES_EN}
+
+# MERGING DETAILS
+
+- \`clauses\`, \`keyTerms\`, \`parties\`, \`missingClauses\`: union the lists and remove duplicates
+  (same clause = same quote or same title).
+- \`missingClauses\`: an item is only missing if it appeared in NONE of the partial results.
+  If it appears as a \`clause\` in any section, remove it from \`missingClauses\`.
+- \`overallRisk\`: re-evaluate across the whole contract. The highest severity wins
+  (any red clause anywhere makes overallRisk "high").
+- \`notAContract\`: \`true\` only if ALL partial results say \`true\`.
+- \`documentType\`: the most frequently reported value.
+- \`summary\`: rewrite to cover the entire contract.
+
+# OUTPUT
+
+Answer EXCLUSIVELY with a single \`\`\`json block using the exact same schema as the partial
+results. No text before or after.`
 
   const fence = createFence(...parts)
-  const user = `Teilergebnisse desselben Vertrags:\n\n${joinParts(parts, fence)}`
+  const user = isGerman
+    ? `Teilergebnisse desselben Vertrags:\n\n${joinParts(parts, fence, true)}`
+    : `Partial results of the same contract:\n\n${joinParts(parts, fence, false)}`
+
+  const withDirective = withLanguageDirective(system, language)
+  const enumOverride = language === 'de' || language === 'en' ? '' : JSON_ENUM_OVERRIDE
 
   return {
-    system: `${withLanguageDirective(system, language)}\n\n${fence.rule(language === 'de' ? 'de' : 'en')}`,
+    system: `${withDirective}${enumOverride}\n\n${fence.rule(isGerman ? 'de' : 'en')}`,
     user
   }
 }

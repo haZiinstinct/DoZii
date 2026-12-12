@@ -1,8 +1,11 @@
-import { spawn, execFileSync } from 'child_process'
+import { spawn, execFile, execFileSync } from 'child_process'
+import { promisify } from 'util'
 import { existsSync } from 'fs'
 import { homedir } from 'os'
 import { join } from 'path'
 import { getOllamaUrl } from './ollama-client.service'
+
+const execFileAsync = promisify(execFile)
 
 /** Health-Endpoint der konfigurierten Ollama-Instanz. */
 function tagsUrl(): string {
@@ -22,11 +25,13 @@ export function detectOllamaInstallation(): OllamaInstallation {
   const candidates: string[] = []
 
   if (process.platform === 'win32') {
-    // Standard Windows install location
+    const localAppData = process.env.LOCALAPPDATA ?? join(homedir(), 'AppData', 'Local')
+    const programFiles = process.env.ProgramFiles ?? 'C:\\Program Files'
+    const programFilesX86 = process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)'
     candidates.push(
-      join(homedir(), 'AppData', 'Local', 'Programs', 'Ollama', 'ollama.exe'),
-      'C:\\Program Files\\Ollama\\ollama.exe',
-      'C:\\Program Files (x86)\\Ollama\\ollama.exe'
+      join(localAppData, 'Programs', 'Ollama', 'ollama.exe'),
+      join(programFiles, 'Ollama', 'ollama.exe'),
+      join(programFilesX86, 'Ollama', 'ollama.exe')
     )
   } else if (process.platform === 'darwin') {
     candidates.push(
@@ -44,17 +49,21 @@ export function detectOllamaInstallation(): OllamaInstallation {
   }
 
   // Check direct paths
-  for (const path of candidates) {
-    if (existsSync(path)) {
-      return { installed: true, binaryPath: path }
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) {
+      return { installed: true, binaryPath: candidate }
     }
   }
 
   // Fallback: PATH lookup via `where` (Windows) or `which`
   try {
     const cmd = process.platform === 'win32' ? 'where' : 'which'
-    const output = execFileSync(cmd, ['ollama'], { encoding: 'utf8', timeout: 3000 }).trim()
-    const firstLine = output.split(/\r?\n/)[0]
+    const output = execFileSync(cmd, ['ollama'], {
+      encoding: 'utf8',
+      timeout: 3000,
+      windowsHide: true
+    }).trim()
+    const firstLine = output.split(/\r?\n/)[0]?.trim()
     if (firstLine && existsSync(firstLine)) {
       return { installed: true, binaryPath: firstLine }
     }
@@ -73,41 +82,91 @@ export function detectOllamaInstallation(): OllamaInstallation {
  */
 let ownServerPid: number | null = null
 
+async function isOllamaReachableOnce(timeoutMs = 1000): Promise<boolean> {
+  try {
+    const response = await fetch(tagsUrl(), { signal: AbortSignal.timeout(timeoutMs) })
+    return response.ok
+  } catch {
+    return false
+  }
+}
+
+async function terminateProcessTree(pid: number): Promise<void> {
+  if (process.platform === 'win32') {
+    await execFileAsync('taskkill', ['/F', '/T', '/PID', String(pid)], {
+      encoding: 'utf8',
+      timeout: 5000,
+      windowsHide: true
+    })
+  } else {
+    process.kill(-pid, 'SIGTERM')
+  }
+}
+
 /**
  * Launch the Ollama server as a detached background process.
- * On Windows this uses `ollama serve` which listens on localhost:11434.
+ * Respects a custom configured OLLAMA_HOST port when non-default.
  * The process is unref'd so it survives the DoZii app exit.
  */
 export async function startOllamaServer(): Promise<{
   started: boolean
   error?: string
 }> {
+  // Bereits erreichbar? Dann keinen doppelten Prozess starten.
+  if (await isOllamaReachableOnce(1000)) {
+    return { started: true }
+  }
+
   const { installed, binaryPath } = detectOllamaInstallation()
   if (!installed || !binaryPath) {
     return { started: false, error: 'Ollama ist nicht installiert' }
   }
 
+  const configuredUrl = getOllamaUrl()
+  const parsedUrl = new URL(configuredUrl)
+  const env = { ...process.env }
+  if (parsedUrl.host !== 'localhost:11434' && parsedUrl.host !== '127.0.0.1:11434') {
+    env.OLLAMA_HOST = parsedUrl.host
+  }
+
   try {
+    let spawnError: Error | null = null
     const child = spawn(binaryPath, ['serve'], {
       detached: true,
       stdio: 'ignore',
-      windowsHide: true
+      windowsHide: true,
+      env
     })
 
-    // Let the child run independently of the parent
-    child.unref()
-    ownServerPid = child.pid ?? null
-    child.once('exit', () => {
+    // Fehler-Listener VOR unref(), sonst fuehrt ENOENT/EACCES zu uncaughtException.
+    child.once('error', (err) => {
+      spawnError = err
       if (ownServerPid === child.pid) ownServerPid = null
     })
 
+    child.unref()
+    const spawnedPid = child.pid ?? null
+    ownServerPid = spawnedPid
+    child.once('exit', () => {
+      if (ownServerPid === spawnedPid) ownServerPid = null
+    })
+
     // Watchdog: erst "gestartet" melden, wenn der Server wirklich antwortet.
-    const reachable = await waitForOllama(15_000)
+    const reachable = await waitForOllama(15_000, () => spawnError !== null)
+    if (spawnError) {
+      throw spawnError
+    }
     if (!reachable) {
+      if (spawnedPid !== null && ownServerPid === spawnedPid) {
+        ownServerPid = null
+        await terminateProcessTree(spawnedPid).catch(() => {
+          /* best effort */
+        })
+      }
       return {
         started: false,
         error:
-          'Ollama wurde gestartet, antwortet aber nicht auf Port 11434 (15s Timeout). ' +
+          `Ollama wurde gestartet, antwortet aber nicht unter ${configuredUrl} (15s Timeout). ` +
           'Möglicherweise blockiert eine Firewall den Port oder der Start ist fehlgeschlagen.'
       }
     }
@@ -139,24 +198,14 @@ export async function stopOllamaServer(): Promise<{
     }
   }
   try {
-    if (process.platform === 'win32') {
-      // /T: auch die Runner-Prozesse, die `ollama serve` fuer Modelle startet.
-      execFileSync('taskkill', ['/F', '/T', '/PID', String(pid)], {
-        encoding: 'utf8',
-        timeout: 5000,
-        stdio: 'pipe'
-      })
-    } else {
-      // detached gestartet -> eigene Prozessgruppe; -pid trifft auch die Runner.
-      process.kill(-pid, 'SIGTERM')
-    }
+    await terminateProcessTree(pid)
     ownServerPid = null
 
     // Give the process a moment to fully exit, then verify
     await new Promise((r) => setTimeout(r, 500))
     const isDown = await waitForOllamaDown(3_000)
     if (!isDown) {
-      return { stopped: false, error: 'Ollama läuft weiterhin auf Port 11434' }
+      return { stopped: false, error: `Ollama läuft weiterhin unter ${getOllamaUrl()}` }
     }
 
     return { stopped: true }
@@ -180,17 +229,11 @@ export async function stopOllamaServer(): Promise<{
 /**
  * Poll the Ollama API until it responds or the timeout expires.
  */
-async function waitForOllama(timeoutMs: number): Promise<boolean> {
+async function waitForOllama(timeoutMs: number, shouldStop?: () => boolean): Promise<boolean> {
   const start = Date.now()
   while (Date.now() - start < timeoutMs) {
-    try {
-      const response = await fetch(tagsUrl(), {
-        signal: AbortSignal.timeout(1000)
-      })
-      if (response.ok) return true
-    } catch {
-      // keep trying
-    }
+    if (shouldStop?.()) return false
+    if (await isOllamaReachableOnce(1000)) return true
     await new Promise((r) => setTimeout(r, 500))
   }
   return false
@@ -205,10 +248,15 @@ async function waitForOllamaDown(timeoutMs: number): Promise<boolean> {
   while (Date.now() - start < timeoutMs) {
     try {
       await fetch(tagsUrl(), {
-        signal: AbortSignal.timeout(500)
+        signal: AbortSignal.timeout(800)
       })
-    } catch {
-      // connection refused means Ollama is down
+    } catch (err) {
+      // Timeout bedeutet nur "Server haengt/ist beschaeftigt", nicht "beendet".
+      if (err instanceof Error && err.name === 'TimeoutError') {
+        await new Promise((r) => setTimeout(r, 300))
+        continue
+      }
+      // Connection refused / network failure means Ollama is down
       return true
     }
     await new Promise((r) => setTimeout(r, 300))

@@ -19,7 +19,7 @@ export function registerDeadlinesIpc(): void {
     return getUpcomingDeadlines()
   })
 
-  ipcMain.handle('deadlines:scan', async (_event, documentId: string) => {
+  ipcMain.handle('deadlines:scan', async (event, documentId: string) => {
     if (!isValidId(documentId)) {
       return { ok: false, deadlines: [], error: 'Ungueltige Dokument-ID' }
     }
@@ -36,7 +36,14 @@ export function registerDeadlinesIpc(): void {
         error: resolution.message
       }
     }
-    return scanDeadlines(documentId, resolution.model)
+    const result = await scanDeadlines(documentId, resolution.model)
+    if (result.ok) {
+      const win = BrowserWindow.fromWebContents(event.sender)
+      if (win && !win.isDestroyed()) {
+        win.webContents.send('deadlines:updated', { documentId })
+      }
+    }
+    return result
   })
 
   ipcMain.handle('deadlines:exportIcs', async (event, documentId?: string) => {

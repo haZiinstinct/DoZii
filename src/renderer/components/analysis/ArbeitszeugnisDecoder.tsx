@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { memo, useId, useMemo, useState } from 'react'
 import {
   Award,
   AlertTriangle,
@@ -16,9 +16,11 @@ import {
   ShieldCheck,
   LogOut,
   Flag,
-  Ruler
+  Ruler,
+  Search
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import type {
   ArbeitszeugnisResult,
   ZeugnisSeverity,
@@ -30,8 +32,20 @@ import { findZeugnisFormeln, type FormelMatch } from '@shared/zeugnis-formel'
 
 interface Props {
   result: ArbeitszeugnisResult
+  /** Springt zur Belegstelle im Originaltext. */
+  onShowInText?: (quote: string) => void
   /** Originaltext - Grundlage der Gegenprobe ueber die Hauptformel. */
   documentText?: string
+}
+
+function localizeImportance(raw: string, t: TFunction): string {
+  const lower = raw.trim().toLowerCase()
+  if (lower === 'high' || lower === 'hoch' || lower === 'critical' || lower === 'kritisch') {
+    return t('severity.high')
+  }
+  if (lower === 'medium' || lower === 'mittel') return t('severity.medium')
+  if (lower === 'low' || lower === 'niedrig') return t('severity.low')
+  return raw
 }
 
 function gradeColor(grade: number): {
@@ -177,8 +191,8 @@ function GradeHero({ title, data }: { title: string; data: ZeugnisGrade }): Reac
           <p className="text-xs font-semibold uppercase tracking-wider text-brand-text-dim">
             {title}
           </p>
-          <span className="ms-auto rounded-lg border border-brand-border bg-brand-darker/60 px-2 py-0.5 text-[10px] font-semibold uppercase text-brand-text-dim">
-            {t('results.az.confidence')}: low
+          <span className="ms-auto rounded-lg border border-brand-border bg-brand-darker/60 px-2 py-0.5 text-[0.6875rem] font-semibold uppercase text-brand-text-dim">
+            {t('results.az.confidence')}: {t('severity.low')}
           </span>
         </div>
 
@@ -207,8 +221,8 @@ function GradeHero({ title, data }: { title: string; data: ZeugnisGrade }): Reac
         <p className="text-xs font-semibold uppercase tracking-wider text-brand-text-dim">
           {title}
         </p>
-        <span className="ms-auto rounded-lg border border-brand-border bg-brand-darker/60 px-2 py-0.5 text-[10px] font-semibold uppercase text-brand-text-dim">
-          {t('results.az.confidence')}: {data.confidence}
+        <span className="ms-auto rounded-lg border border-brand-border bg-brand-darker/60 px-2 py-0.5 text-[0.6875rem] font-semibold uppercase text-brand-text-dim">
+          {t('results.az.confidence')}: {localizeImportance(data.confidence, t)}
         </span>
       </div>
 
@@ -251,7 +265,10 @@ function RedFlagsBlock({ phrases }: { phrases: ZeugnisCodedPhrase[] }): React.Re
               aria-hidden="true"
             />
             <div className="min-w-0 flex-1">
-              <blockquote className="mb-1 border-s-2 border-brand-red/40 ps-3 text-sm italic text-brand-text">
+              <blockquote
+                dir="auto"
+                className="mb-1 border-s-2 border-brand-red/40 ps-3 text-sm italic text-brand-text"
+              >
                 &quot;{p.phrase}&quot;
               </blockquote>
               <p className="text-xs text-brand-red">
@@ -280,10 +297,12 @@ function RedFlagsBlock({ phrases }: { phrases: ZeugnisCodedPhrase[] }): React.Re
  */
 function FormelCheck({
   documentText,
-  contentGrade
+  contentGrade,
+  conflicted
 }: {
   documentText: string
   contentGrade: number
+  conflicted?: boolean
 }): React.ReactElement | null {
   const { t } = useTranslation()
   const formeln = useMemo(() => findZeugnisFormeln(documentText), [documentText])
@@ -314,21 +333,23 @@ function FormelCheck({
   }
 
   const match = formeln.matches.find((m) => m.kind === 'hauptformel')
-  const tooGood = contentGrade < hauptformel
+  const tooGood = !conflicted && contentGrade < hauptformel
 
   return (
     <FormelBox tone={tooGood ? 'amber' : 'neutral'}>
-      <p className="text-xs text-brand-text">
+      <p dir="auto" className="text-xs text-brand-text">
         {t('results.az.formelFound', { phrase: match?.text ?? '', grade: hauptformel })}
       </p>
-      <p className="mt-1 text-xs text-brand-text-dim">
-        {tooGood
-          ? t('results.az.formelBetter', { grade: contentGrade, formel: hauptformel })
-          : contentGrade === hauptformel
-            ? t('results.az.formelAgrees')
-            : t('results.az.formelWorse')}
-      </p>
-      <p className="mt-2 text-[10px] uppercase tracking-wider text-brand-text-dim">
+      {!conflicted && (
+        <p className="mt-1 text-xs text-brand-text-dim">
+          {tooGood
+            ? t('results.az.formelBetter', { grade: contentGrade, formel: hauptformel })
+            : contentGrade === hauptformel
+              ? t('results.az.formelAgrees')
+              : t('results.az.formelWorse')}
+        </p>
+      )}
+      <p className="mt-2 text-[0.6875rem] uppercase tracking-wider text-brand-text-dim">
         {t('results.az.formelHint')}
       </p>
     </FormelBox>
@@ -348,7 +369,7 @@ function FormelBox({
     <div className={`rounded-xl border px-4 py-3 ${border}`}>
       <div className="mb-1 flex items-center gap-2">
         <Ruler size={12} className="text-brand-text-dim" aria-hidden="true" />
-        <p className="text-[10px] font-semibold uppercase tracking-wider text-brand-text-dim">
+        <p className="text-[0.6875rem] font-semibold uppercase tracking-wider text-brand-text-dim">
           {t('results.az.formelTitle')}
         </p>
       </div>
@@ -363,7 +384,7 @@ function FormelQuotes({ matches }: { matches: FormelMatch[] }): React.ReactEleme
       {matches
         .filter((m) => m.kind === 'hauptformel')
         .map((m) => (
-          <li key={m.index} className="font-mono text-[11px] text-brand-text-dim">
+          <li key={m.index} dir="auto" className="font-mono text-[0.6875rem] text-brand-text-dim">
             &bdquo;{m.text}&ldquo; &rarr; {m.grade}
           </li>
         ))}
@@ -371,8 +392,13 @@ function FormelQuotes({ matches }: { matches: FormelMatch[] }): React.ReactEleme
   )
 }
 
-export function ArbeitszeugnisDecoder({ result, documentText }: Props): React.ReactElement {
+export const ArbeitszeugnisDecoder = memo(function ArbeitszeugnisDecoder({
+  result,
+  onShowInText,
+  documentText
+}: Props): React.ReactElement {
   const { t } = useTranslation()
+  const baseId = useId()
   // Red phrases start expanded so the worst findings are visible without a click.
   // Keyed by result identity via lazy init so a new analysis resets the state.
   const [expanded, setExpanded] = useState<Set<number>>(() => {
@@ -436,7 +462,11 @@ export function ArbeitszeugnisDecoder({ result, documentText }: Props): React.Re
       </div>
 
       {documentText && (
-        <FormelCheck documentText={documentText} contentGrade={result.contentGrade.grade} />
+        <FormelCheck
+          documentText={documentText}
+          contentGrade={result.contentGrade.grade}
+          conflicted={result.contentGrade.conflicted}
+        />
       )}
 
       {/*
@@ -447,7 +477,7 @@ export function ArbeitszeugnisDecoder({ result, documentText }: Props): React.Re
       <p className="text-xs leading-relaxed text-brand-text-dim">{t('results.az.disclaimer')}</p>
 
       <div className="flex items-center gap-2 text-xs text-brand-text-dim">
-        <span className="rounded-lg border border-brand-border bg-brand-darker/60 px-2 py-0.5 font-mono text-[10px] uppercase">
+        <span className="rounded-lg border border-brand-border bg-brand-darker/60 px-2 py-0.5 font-mono text-[0.6875rem] uppercase">
           {result.documentType}
         </span>
       </div>
@@ -487,9 +517,18 @@ export function ArbeitszeugnisDecoder({ result, documentText }: Props): React.Re
                     )}
                   </div>
                   {section.excerpt && (
-                    <blockquote className="my-2 border-s-2 border-brand-cyan/40 ps-3 text-xs italic text-brand-text-dim">
+                    <blockquote
+                      dir="auto"
+                      className="my-2 border-s-2 border-brand-cyan/40 ps-3 text-xs italic text-brand-text-dim"
+                    >
                       &quot;{section.excerpt}&quot;
                     </blockquote>
+                  )}
+                  {section.verified === false && (section.excerpt || section.evidence) && (
+                    <span className="mb-1 inline-flex items-center gap-1 rounded-lg bg-brand-amber/10 px-2 py-0.5 text-[0.6875rem] font-semibold text-brand-amber">
+                      <AlertTriangle size={10} aria-hidden="true" />
+                      {t('results.contract.unverifiedBadge')}
+                    </span>
                   )}
                   {section.assessment && (
                     <p className="text-xs text-brand-text-dim">{section.assessment}</p>
@@ -524,69 +563,90 @@ export function ArbeitszeugnisDecoder({ result, documentText }: Props): React.Re
                       {t(sev.labelKey)}
                     </span>
                     {cp.verified && (
-                      <span className="inline-flex items-center gap-1 rounded-lg bg-brand-green/10 px-2 py-0.5 text-[10px] font-semibold text-brand-green">
+                      <span className="inline-flex items-center gap-1 rounded-lg bg-brand-green/10 px-2 py-0.5 text-[0.6875rem] font-semibold text-brand-green">
                         <ShieldCheck size={10} aria-hidden="true" />
                         {t('results.az.verified')}
                       </span>
                     )}
                   </div>
-                  <blockquote className="my-2 border-s-2 border-brand-cyan/40 ps-3 text-sm italic text-brand-text">
+                  <blockquote
+                    dir="auto"
+                    className="my-2 border-s-2 border-brand-cyan/40 ps-3 text-sm italic text-brand-text"
+                  >
                     &quot;{cp.phrase}&quot;
                   </blockquote>
                   <p className={`text-sm ${sev.text}`}>
                     <span className="font-semibold">{t('results.az.meaning')}</span> {cp.decoded}
                   </p>
 
-                  {hasSuggestion && (
-                    <>
-                      <button
-                        onClick={() => toggleExpanded(idx)}
-                        className="mt-3 flex items-center gap-1.5 rounded-lg border border-brand-border bg-brand-darker/60 px-3 py-1.5 text-xs text-brand-text-dim transition-colors hover:border-brand-cyan/30 hover:text-brand-cyan"
-                      >
-                        {isExpanded ? (
-                          <ChevronUp size={12} aria-hidden="true" />
-                        ) : (
-                          <ChevronDown size={12} aria-hidden="true" />
-                        )}
-                        {isExpanded ? t('results.az.suggestHide') : t('results.az.suggestShow')}
-                      </button>
+                  {(hasSuggestion || (onShowInText && cp.verified)) && (
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                      {hasSuggestion && (
+                        <button
+                          type="button"
+                          onClick={() => toggleExpanded(idx)}
+                          aria-expanded={isExpanded}
+                          aria-controls={`${baseId}-az-sug-${idx}`}
+                          className="flex items-center gap-1.5 rounded-lg border border-brand-border bg-brand-darker/60 px-3 py-1.5 text-xs text-brand-text-dim transition-colors hover:border-brand-cyan/30 hover:text-brand-cyan"
+                        >
+                          {isExpanded ? (
+                            <ChevronUp size={12} aria-hidden="true" />
+                          ) : (
+                            <ChevronDown size={12} aria-hidden="true" />
+                          )}
+                          {isExpanded ? t('results.az.suggestHide') : t('results.az.suggestShow')}
+                        </button>
+                      )}
+                      {onShowInText && cp.verified && (
+                        <button
+                          type="button"
+                          onClick={() => onShowInText(cp.evidence ?? cp.phrase)}
+                          className="flex items-center gap-1.5 rounded-lg border border-brand-border bg-brand-darker/60 px-3 py-1.5 text-xs text-brand-text-dim transition-colors hover:border-brand-cyan/30 hover:text-brand-cyan"
+                        >
+                          <Search size={12} aria-hidden="true" />
+                          {t('results.contract.showInText')}
+                        </button>
+                      )}
+                    </div>
+                  )}
 
-                      {isExpanded && (
-                        <div className="mt-3 space-y-3 rounded-xl border border-brand-border bg-brand-darker/40 p-4">
-                          {cp.suggestion?.note2 && (
-                            <div>
-                              <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-brand-cyan">
-                                {t('results.az.altNote2')}
-                              </p>
-                              <p className="text-sm text-brand-text">
-                                &quot;{cp.suggestion.note2}&quot;
-                              </p>
-                            </div>
-                          )}
-                          {cp.suggestion?.note3 && (
-                            <div>
-                              <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-brand-text-dim">
-                                {t('results.az.altNote3')}
-                              </p>
-                              <p className="text-sm text-brand-text">
-                                &quot;{cp.suggestion.note3}&quot;
-                              </p>
-                            </div>
-                          )}
-                          {cp.suggestion?.howToNegotiate && (
-                            <div className="border-t border-brand-border pt-3">
-                              <p className="mb-1 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-brand-amber">
-                                <LogOut size={10} aria-hidden="true" />
-                                {t('results.az.negotiationTip')}
-                              </p>
-                              <p className="text-sm italic text-brand-text">
-                                {cp.suggestion.howToNegotiate}
-                              </p>
-                            </div>
-                          )}
+                  {hasSuggestion && isExpanded && (
+                    <div
+                      id={`${baseId}-az-sug-${idx}`}
+                      className="mt-3 space-y-3 rounded-xl border border-brand-border bg-brand-darker/40 p-4"
+                    >
+                      {cp.suggestion?.note2 && (
+                        <div>
+                          <p className="mb-1 text-[0.6875rem] font-semibold uppercase tracking-wider text-brand-cyan">
+                            {t('results.az.altNote2')}
+                          </p>
+                          <p className="text-sm text-brand-text">
+                            &quot;{cp.suggestion.note2}&quot;
+                          </p>
                         </div>
                       )}
-                    </>
+                      {cp.suggestion?.note3 && (
+                        <div>
+                          <p className="mb-1 text-[0.6875rem] font-semibold uppercase tracking-wider text-brand-text-dim">
+                            {t('results.az.altNote3')}
+                          </p>
+                          <p className="text-sm text-brand-text">
+                            &quot;{cp.suggestion.note3}&quot;
+                          </p>
+                        </div>
+                      )}
+                      {cp.suggestion?.howToNegotiate && (
+                        <div className="border-t border-brand-border pt-3">
+                          <p className="mb-1 flex items-center gap-1 text-[0.6875rem] font-semibold uppercase tracking-wider text-brand-amber">
+                            <LogOut size={10} aria-hidden="true" />
+                            {t('results.az.negotiationTip')}
+                          </p>
+                          <p className="text-sm italic text-brand-text">
+                            {cp.suggestion.howToNegotiate}
+                          </p>
+                        </div>
+                      )}
+                    </div>
                   )}
                 </div>
               )
@@ -609,8 +669,8 @@ export function ArbeitszeugnisDecoder({ result, documentText }: Props): React.Re
                   <p className="text-sm font-semibold text-brand-text-bright">{el.element}</p>
                   <p className="mt-0.5 text-xs text-brand-text-dim">{el.implication}</p>
                 </div>
-                <span className="rounded-lg border border-brand-red/20 bg-brand-red/10 px-2 py-0.5 text-[10px] font-semibold uppercase text-brand-red">
-                  {el.importance}
+                <span className="rounded-lg border border-brand-red/20 bg-brand-red/10 px-2 py-0.5 text-[0.6875rem] font-semibold uppercase text-brand-red">
+                  {localizeImportance(el.importance, t)}
                 </span>
               </div>
             ))}
@@ -620,12 +680,17 @@ export function ArbeitszeugnisDecoder({ result, documentText }: Props): React.Re
 
       {(result.closingFormula.regret ||
         result.closingFormula.wishes ||
-        result.closingFormula.thanks) && (
+        result.closingFormula.thanks ||
+        result.closingFormula.reason) && (
         <div>
           <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-brand-text-dim">
             {t('results.az.closing')}
           </h3>
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div
+            className={`grid gap-3 ${
+              result.closingFormula.reason ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-3'
+            }`}
+          >
             {[
               {
                 label: t('results.az.regret'),
@@ -641,7 +706,16 @@ export function ArbeitszeugnisDecoder({ result, documentText }: Props): React.Re
                 label: t('results.az.thanks'),
                 icon: <Gift size={14} aria-hidden="true" />,
                 data: result.closingFormula.thanks
-              }
+              },
+              ...(result.closingFormula.reason
+                ? [
+                    {
+                      label: t('results.az.reason'),
+                      icon: <LogOut size={14} aria-hidden="true" />,
+                      data: result.closingFormula.reason
+                    }
+                  ]
+                : [])
             ].map(({ label: itemLabel, icon, data }) => (
               <div
                 key={itemLabel}
@@ -655,7 +729,9 @@ export function ArbeitszeugnisDecoder({ result, documentText }: Props): React.Re
                   {assessmentIcon(data?.assessment ?? null)}
                 </div>
                 {data?.excerpt ? (
-                  <p className="text-xs italic text-brand-text">&quot;{data.excerpt}&quot;</p>
+                  <p dir="auto" className="text-xs italic text-brand-text">
+                    &quot;{data.excerpt}&quot;
+                  </p>
                 ) : (
                   <p className="text-xs italic text-brand-red">{t('results.az.missing')}</p>
                 )}
@@ -675,4 +751,4 @@ export function ArbeitszeugnisDecoder({ result, documentText }: Props): React.Re
       )}
     </div>
   )
-}
+})

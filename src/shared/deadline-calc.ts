@@ -190,12 +190,16 @@ export function computeDeadline(input: ComputeInput): ComputedDeadline | null {
      */
     // Nicht im Arbeitsrecht: dort zaehlt der tatsaechliche Zugang der
     // Kuendigung, eine Bekanntgabefiktion gibt es nicht.
+    // § 108 Abs. 3 AO / § 31 Abs. 3 VwVfG / § 26 Abs. 3 SGB X: faellt der
+    // 4. Tag selbst auf Samstag, Sonntag oder Feiertag, verschiebt sich bereits
+    // der Bekanntgabetag auf den naechsten Werktag - erst ab dann laeuft die Frist.
     if (
       POSTAL_FICTION_KINDS.has(anchor.kind) &&
       !(anchor.startDateQuote && DELIVERY_QUOTE.test(anchor.startDateQuote)) &&
       !isEmploymentContext(hint)
     ) {
-      latestBase = addPeriod(addDays(start, BEKANNTGABE_DAYS), period.value, period.unit)
+      const bekanntgabeDay = shiftToNextWorkingDay(addDays(start, BEKANNTGABE_DAYS)).iso
+      latestBase = addPeriod(bekanntgabeDay, period.value, period.unit)
     }
   }
 
@@ -226,7 +230,8 @@ export function computeDeadline(input: ComputeInput): ComputedDeadline | null {
     }
   }
 
-  const daysLeft = daysUntil(shift.iso, todayIso)
+  const effectiveDue = effectiveDueIso(shift.iso, latestDueDateIso, todayIso)
+  const daysLeft = daysUntil(effectiveDue, todayIso)
   return {
     dueDateIso: shift.iso,
     latestDueDateIso,

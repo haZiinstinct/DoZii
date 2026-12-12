@@ -4,8 +4,11 @@ import type { Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
-// ESM-only packages that must be bundled (not externalized)
-const esmPackages = ['electron-store', 'conf', 'unpdf', 'ollama', 'tesseract.js']
+// ESM-only packages that must be bundled (not externalized).
+// WICHTIG: tesseract.js ist CommonJS und startet einen Node-worker_thread ueber
+// __dirname-relativen Pfad (worker-script/node/index.js) - Bundeln wuerde den
+// Worker-Pfad in out/main/ kaputtmachen und jeden OCR-Import aufhaengen.
+const esmPackages = ['electron-store', 'conf', 'unpdf', 'ollama']
 
 /**
  * Verschaerft die CSP in index.html fuer den Build. In Production laedt die App
@@ -77,10 +80,38 @@ export default defineConfig({
           // Vendor-Chunks getrennt halten: React + Icons aendern sich selten,
           // bleiben so ueber App-Updates cachebar; Seiten werden via React.lazy
           // ohnehin in eigene Chunks gesplittet.
-          manualChunks: {
-            react: ['react', 'react-dom', 'react-router-dom'],
-            icons: ['lucide-react'],
-            markdown: ['react-markdown', 'remark-gfm']
+          //
+          // Wichtig als Funktion statt Objekt: das Objekt-Mapping liess
+          // `react/jsx-runtime` in den `markdown`-Chunk rutschen, sodass
+          // index.html beim Start 374 KB Markdown-Parser vorlud, obwohl nur
+          // AnalysisPage ihn braucht.
+          manualChunks(id) {
+            const norm = id.replace(/\\/g, '/')
+            if (
+              norm.includes('/node_modules/react/') ||
+              norm.includes('/node_modules/react-dom/') ||
+              norm.includes('/node_modules/scheduler/') ||
+              norm.includes('/node_modules/react-router/') ||
+              norm.includes('/node_modules/react-router-dom/')
+            ) {
+              return 'react'
+            }
+            if (norm.includes('/node_modules/lucide-react/')) {
+              return 'icons'
+            }
+            if (
+              norm.includes('/node_modules/react-markdown/') ||
+              norm.includes('/node_modules/remark-') ||
+              norm.includes('/node_modules/rehype-') ||
+              norm.includes('/node_modules/unified/') ||
+              norm.includes('/node_modules/micromark') ||
+              norm.includes('/node_modules/mdast') ||
+              norm.includes('/node_modules/hast') ||
+              norm.includes('/node_modules/unist')
+            ) {
+              return 'markdown'
+            }
+            return undefined
           }
         }
       }

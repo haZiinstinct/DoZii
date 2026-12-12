@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
+import i18n from '@/i18n'
 
 /**
  * A tiny event-bridge abstraction. The preload API exposes `onChunk`,
@@ -23,6 +24,7 @@ export interface StreamChannel<TComplete, TPhase = never> {
   onComplete: (cb: RunListener<TComplete>) => () => void
   onError: (cb: RunListener<string>) => () => void
   onPhase?: (cb: RunListener<TPhase>) => () => void
+  onReset?: (cb: RunListener<void>) => () => void
   /** Bricht den Lauf mit dieser ID im Hauptprozess ab. */
   abort: (runId?: string) => Promise<void>
 }
@@ -32,10 +34,8 @@ export interface StreamHandlers<TComplete, TPhase = never> {
   onComplete: (result: TComplete) => void
   onError: (error: string) => void
   onPhase?: (phase: TPhase) => void
+  onReset?: () => void
 }
-
-/** Fallback-Meldung, wenn der Lauf endet, ohne complete oder error zu senden. */
-const NO_RESULT_MESSAGE = 'Der Lauf wurde ohne Ergebnis beendet.'
 
 export function useStreamingInvocation<TComplete = unknown, TPhase = never>(
   channel: StreamChannel<TComplete, TPhase>
@@ -50,9 +50,6 @@ export function useStreamingInvocation<TComplete = unknown, TPhase = never>(
       try {
         remove()
       } catch (err) {
-        // Non-fatal: unsubscribing a listener should never throw, but if it
-        // does we want to know about it in the logs. Continue cleaning up the
-        // others regardless.
         window.api.logs
           .write('warn', 'useStreamingInvocation', 'Failed to remove IPC listener', {
             error: err instanceof Error ? err.message : String(err)
@@ -98,8 +95,11 @@ export function useStreamingInvocation<TComplete = unknown, TPhase = never>(
       const runId = crypto.randomUUID()
       runIdRef.current = runId
       const isOwn = (id?: string): boolean => id === runId && runIdRef.current === runId
+      // WICHTIG: cleanup() NUR ausfuehren, wenn dieser Lauf noch der aktive ist!
+      // Sonst entfernt ein spaet rejectender Vorgaenger-Lauf die Listener des neuen Laufs.
       const finish = (): void => {
-        if (runIdRef.current === runId) runIdRef.current = null
+        if (runIdRef.current !== runId) return
+        runIdRef.current = null
         cleanup()
       }
 
@@ -126,6 +126,14 @@ export function useStreamingInvocation<TComplete = unknown, TPhase = never>(
           })
         )
       }
+      if (channel.onReset && handlers.onReset) {
+        const onReset = handlers.onReset
+        removers.push(
+          channel.onReset((_v, id) => {
+            if (isOwn(id)) onReset()
+          })
+        )
+      }
       removersRef.current = removers
 
       try {
@@ -134,16 +142,17 @@ export function useStreamingInvocation<TComplete = unknown, TPhase = never>(
         // davon an, haengt die Oberflaeche sonst im Ladezustand fest.
         if (runIdRef.current === runId) {
           finish()
-          handlers.onError(NO_RESULT_MESSAGE)
+          handlers.onError(
+            i18n.t('analysis.noResult', {
+              defaultValue: 'Der Lauf wurde ohne Ergebnis beendet.'
+            })
+          )
         }
       } catch (err) {
-        // If the invoke itself rejects (IPC error), log it, surface to the
-        // handlers (so UI can show the error), clean up and bubble up.
         const message = err instanceof Error ? err.message : String(err)
         window.api.logs
           .write('error', 'useStreamingInvocation', 'Invoke failed', {
-            error: message,
-            stack: err instanceof Error ? err.stack : undefined
+            error: message
           })
           .catch(() => {
             /* non-critical */
@@ -157,11 +166,10 @@ export function useStreamingInvocation<TComplete = unknown, TPhase = never>(
             /* handler itself should not prevent cleanup */
           }
         }
-        throw err
       }
     },
     [channel, cleanup]
   )
 
-  return { run, abort, cleanup }
+  return useMemo(() => ({ run, abort, cleanup }), [run, abort, cleanup])
 }

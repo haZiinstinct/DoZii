@@ -1,4 +1,4 @@
-import { isAbsolute, relative, resolve } from 'path'
+import { isAbsolute, relative, resolve, sep } from 'path'
 
 /**
  * Liegt `file` innerhalb von `dir` (nicht `dir` selbst)?
@@ -9,5 +9,5 @@ import { isAbsolute, relative, resolve } from 'path'
  */
 export function isInsideDir(dir: string, file: string): boolean {
   const rel = relative(resolve(dir), resolve(file))
-  return rel.length > 0 && !rel.startsWith('..') && !isAbsolute(rel)
+  return rel.length > 0 && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)
 }

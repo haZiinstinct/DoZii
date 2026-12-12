@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   parseGrammar,
   parseArbeitszeugnis,
+  parseSummary,
   stripTrailingJsonBlock,
   isInDocument,
   gradeFromLabel
@@ -255,5 +256,43 @@ describe('gradeFromLabel', () => {
     expect(gradeFromLabel('gutachterlich geprueft')).toBeUndefined()
     expect(gradeFromLabel('')).toBeUndefined()
     expect(gradeFromLabel(undefined)).toBeUndefined()
+  })
+})
+
+describe('parse-analysis - Audit-Regressionen', () => {
+  it('parst notGenuineZeugnis: true auch wenn contentGrade null ist', () => {
+    const md =
+      '```json\n{"notGenuineZeugnis": true, "contentGrade": null, "craftGrade": null, "summary": "Das ist eine Rechnung."}\n```'
+    const result = parseArbeitszeugnis(md)
+    expect(result).not.toBeNull()
+    expect(result!.notGenuineZeugnis).toBe(true)
+    expect(result!.summary).toBe('Das ist eine Rechnung.')
+  })
+
+  it('findet Umlaut-gefaltete Zitate im Dokument (ae/oe/ue/ss)', () => {
+    expect(
+      isInDocument(
+        'stets zu unserer vollsten Zufriedenheit',
+        'stets zu unserer vollsten Zufriedenheit'
+      )
+    ).toBe(true)
+    expect(
+      isInDocument('Fuehrungsverhalten war vorbildlich', 'Das Führungsverhalten war vorbildlich.')
+    ).toBe(true)
+    expect(isInDocument('kuendigte fristgemaess', 'Er kündigte fristgemäß zum Monatsende.')).toBe(
+      true
+    )
+  })
+
+  it('parst Priorität mit Umlaut in parseSummary', () => {
+    const md = `## Dokumenttyp
+**Typ:** Bescheid
+
+## Handlungsbedarf
+- [ ] Unterlagen nachreichen (Priorität: hoch, Frist: 20.04.2026)`
+    const result = parseSummary(md)
+    expect(result).not.toBeNull()
+    expect(result!.actionItems[0].priority).toBe('high')
+    expect(result!.actionItems[0].deadline).toBe('20.04.2026')
   })
 })

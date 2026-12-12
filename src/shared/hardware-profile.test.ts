@@ -128,4 +128,23 @@ describe('usableVramGb', () => {
     expect(usableVramGb({ name: 'x', vramMb: Number.NaN, vendor: 'nvidia' })).toBe(0)
     expect(usableVramGb({ name: 'x', vramMb: -1, vendor: 'nvidia' })).toBe(0)
   })
+
+  it('zaehlt AMD-Ryzen-APUs aus der Windows-Registry nicht als diskretes VRAM, Apple Silicon aber schon', () => {
+    expect(
+      usableVramGb({
+        name: 'AMD Radeon(TM) Graphics',
+        vramMb: 16384,
+        vendor: 'amd',
+        detectedVia: 'windows-registry'
+      })
+    ).toBe(0)
+    expect(
+      usableVramGb({
+        name: 'Apple M3 Pro',
+        vramMb: 24576,
+        vendor: 'apple',
+        detectedVia: 'apple-silicon'
+      })
+    ).toBeCloseTo(24)
+  })
 })

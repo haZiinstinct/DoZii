@@ -37,4 +37,22 @@ describe('isEmploymentContext', () => {
     expect(isEmploymentContext('Steuerbescheid 2025')).toBe(false)
     expect(isEmploymentContext(undefined)).toBe(false)
   })
+
+  it('stuft Steuer- oder Jobcenter-Bescheide trotz Erwaehnung von "Arbeitgeber" nicht als Arbeitsrecht ein', () => {
+    const steuer =
+      'Finanzamt Berlin\nEinkommensteuerbescheid 2025\nVom Arbeitgeber übermittelte Lohnsteuerbescheinigung.'
+    expect(isEmploymentContext(steuer)).toBe(false)
+    const jobcenter =
+      'Jobcenter Köln\nBescheid über Bürgergeld\nBitte legen Sie die Einkommensbescheinigung Ihres Arbeitgebers vor.'
+    expect(isEmploymentContext(jobcenter)).toBe(false)
+  })
+
+  it('priorisiert Steuerbescheid-Einspruch (1 Monat) gegenueber beilaeufigem Ordnungswidrigkeits-Hinweis', () => {
+    const text =
+      'Finanzamt Musterstadt\nEinkommensteuerbescheid 2025\nGegen diesen Bescheid können Sie Einspruch einlegen. Hinweis: Falschangaben können als Ordnungswidrigkeit geahndet werden.'
+    expect(defaultRuleFor('einspruch', text)).toMatchObject({
+      periodValue: 1,
+      periodUnit: 'month'
+    })
+  })
 })

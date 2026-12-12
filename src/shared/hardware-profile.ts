@@ -27,21 +27,36 @@ export type ProfileModelSizes = Record<HardwareProfile, number>
 
 /**
  * Nur diese Hersteller beschleunigt Ollama wirklich: NVIDIA ueber CUDA, AMD
- * ueber ROCm. Intel-Karten und unerkannte Adapter laufen auf der CPU.
+ * ueber ROCm, Apple Silicon ueber Metal. Intel-Karten und unerkannte Adapter
+ * laufen auf der CPU.
  */
-const ACCELERATED_VENDORS: ReadonlySet<GpuVendor> = new Set<GpuVendor>(['nvidia', 'amd'])
+const ACCELERATED_VENDORS: ReadonlySet<GpuVendor> = new Set<GpuVendor>(['nvidia', 'amd', 'apple'])
+
+/**
+ * Integrierte AMD-APUs (Ryzen-Laptops) melden ueber die Windows-Registry
+ * haeufig geteilten Arbeitsspeicher als "VRAM", werden von ROCm/Ollama aber
+ * nicht als diskrete GPU beschleunigt.
+ */
+const AMD_IGPU_RE = /radeon(?:\(tm\))?\s+graphics|vega\s*\d|\b[678]80m\b|\b890m\b|\b610m\b|firepro/i
 
 /**
  * Wie viel Videospeicher fuer die Einstufung tatsaechlich zaehlt.
  *
- * Eine Intel-iGPU meldet ueber die Windows-Registry haeufig den GETEILTEN
- * Arbeitsspeicher als eigenen: auf einem Buero-Laptop mit 32 GB RAM stehen da
- * schnell 16 "GB VRAM". Gezaehlt haette das die hoechste Stufe ergeben - und
- * genau der Laptop, der die Masse der Nutzer abbildet, bekaeme das groesste
- * Modell empfohlen und liefe damit auf der CPU im Schneckentempo.
+ * Eine Intel- oder AMD-iGPU meldet ueber die Windows-Registry haeufig den
+ * GETEILTEN Arbeitsspeicher als eigenen: auf einem Buero-Laptop mit 32 GB RAM
+ * stehen da schnell 16 "GB VRAM". Gezaehlt haette das die hoechste Stufe
+ * ergeben - und genau der Laptop, der die Masse der Nutzer abbildet, bekaeme
+ * das groesste Modell empfohlen und liefe damit auf der CPU im Schneckentempo.
  */
 export function usableVramGb(gpu: GpuInfo | null): number {
   if (!gpu || !ACCELERATED_VENDORS.has(gpu.vendor)) return 0
+  if (
+    gpu.vendor === 'amd' &&
+    gpu.detectedVia === 'windows-registry' &&
+    AMD_IGPU_RE.test(gpu.name)
+  ) {
+    return 0
+  }
   if (!Number.isFinite(gpu.vramMb) || gpu.vramMb <= 0) return 0
   return gpu.vramMb / 1024
 }

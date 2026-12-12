@@ -13,7 +13,7 @@ import { ocrPdf } from './pdf-ocr.service'
 import { extractEml, extractPlainText } from './text-extractor.service'
 import { getSettings } from './settings.service'
 import { logger } from './logger.service'
-import { MAX_SEARCH_RESULTS, SNIPPET_CHARS } from '../config/constants'
+import { MAX_SEARCH_RESULTS, MAX_TEXT_IMPORT_CHARS, SNIPPET_CHARS } from '../config/constants'
 import {
   SUPPORTED_EXTENSION_SET,
   LEGACY_OFFICE_HINTS,
@@ -33,39 +33,58 @@ function getDocumentsDir(): string {
 
 const MAX_FILE_SIZE_BYTES = 200 * 1024 * 1024 // 200 MB
 
+const GERMAN_WORDS = new Set([
+  'und',
+  'der',
+  'die',
+  'das',
+  'ist',
+  'ein',
+  'eine',
+  'nicht',
+  'mit',
+  'auf',
+  'den',
+  'dem',
+  'sich',
+  'von',
+  'zu',
+  'fuer', // ASCII-Schreibweise absichtlich: erkennt umlaut-frei extrahierte Dokumente
+  'für',
+  'haben',
+  'werden',
+  'hat',
+  'war',
+  'bei',
+  'herr',
+  'frau',
+  'sehr',
+  'geehrte'
+])
+
 function detectLanguage(text: string): string {
-  const germanWords = [
-    'und',
-    'der',
-    'die',
-    'das',
-    'ist',
-    'ein',
-    'eine',
-    'nicht',
-    'mit',
-    'auf',
-    'den',
-    'dem',
-    'sich',
-    'von',
-    'zu',
-    'fuer', // ASCII-Schreibweise absichtlich: erkennt umlaut-frei extrahierte Dokumente
-    'für',
-    'haben',
-    'werden',
-    'hat',
-    'war',
-    'bei',
-    'Herr',
-    'Frau',
-    'sehr',
-    'geehrte'
-  ]
-  const words = text.toLowerCase().split(/\s+/)
-  const germanCount = words.filter((w) => germanWords.includes(w)).length
+  const sample = text.slice(0, 5000).toLowerCase()
+  const words = sample.split(/[\s.,;:!?()[\]"'„“‚‘«»\-–—/]+/).filter(Boolean)
+  let germanCount = 0
+  for (const w of words) {
+    if (GERMAN_WORDS.has(w)) germanCount++
+  }
   const ratio = germanCount / Math.max(words.length, 1)
   return ratio > 0.02 ? 'de' : 'en'
+}
+
+function capExtractedText(
+  text: string,
+  existingWarning: string | null
+): { text: string; warning: string | null } {
+  if (text.length <= MAX_TEXT_IMPORT_CHARS) {
+    return { text, warning: existingWarning }
+  }
+  const clipNote = `Text wurde bei ${MAX_TEXT_IMPORT_CHARS.toLocaleString('de-DE')} Zeichen gekürzt, da das Dokument sehr umfangreich ist.`
+  return {
+    text: text.slice(0, MAX_TEXT_IMPORT_CHARS).trimEnd(),
+    warning: existingWarning ? `${existingWarning} ${clipNote}` : clipNote
+  }
 }
 
 /**
@@ -206,7 +225,7 @@ async function extractTextByType(
     return { text: result.text, pageCount: null, ocrUsed: false }
   }
   if (ext === '.xlsx') {
-    const result = extractXlsx(destPath)
+    const result = await extractXlsx(destPath)
     return { text: result.text, pageCount: result.sheetCount, ocrUsed: false }
   }
   if (isPlainTextExtension(ext)) {
@@ -267,7 +286,7 @@ export async function importDocument(
 
   // Copy file to managed storage
   await copyFile(filePath, destPath)
-  logger.debug('document-store', 'File copied to managed storage', { id, destPath })
+  logger.debug('document-store', 'File copied to managed storage', { id, ext })
 
   // Extract text - if this fails, we must clean up the copied file
   let extractedText: string
@@ -277,13 +296,15 @@ export async function importDocument(
 
   try {
     const extracted = await extractTextByType(destPath, ext, onProgress)
-    extractedText = extracted.text.trim()
+    const capped = capExtractedText(extracted.text.trim(), extracted.ocrWarning ?? null)
+    extractedText = capped.text
     pageCount = extracted.pageCount
     ocrUsed = extracted.ocrUsed
-    importWarning = extracted.ocrWarning ?? null
+    importWarning = capped.warning
     if (importWarning) {
-      logger.warn('document-store', 'Texterkennung unvollstaendig', {
-        filename,
+      logger.warn('document-store', 'Texterkennung/Extraktion mit Hinweis', {
+        id,
+        ext,
         warning: importWarning
       })
     }
@@ -291,13 +312,13 @@ export async function importDocument(
     // Rollback: remove the copied file
     await unlink(destPath).catch((unlinkErr) => {
       logger.warn('document-store', 'Failed to rollback copied file after extraction error', {
-        destPath,
+        id,
         unlinkError: unlinkErr instanceof Error ? unlinkErr.message : String(unlinkErr)
       })
     })
     logger.error('document-store', 'Extraction failed', {
+      id,
       ext,
-      filename,
       error: err instanceof Error ? err.message : String(err)
     })
     throw new Error(
@@ -326,9 +347,10 @@ export async function importDocument(
     await unlink(destPath).catch(() => {
       /* best effort */
     })
-    // Privacy: niemals Dokumentinhalt loggen, nur Metriken
+    // Privacy: niemals Dokumentinhalt oder Dateinamen loggen, nur Metriken
     logger.warn('document-store', 'Rejected document due to low printability', {
-      filename,
+      id,
+      ext,
       printableRatio: printCheck.printableRatio,
       controlRatio: printCheck.controlRatio,
       reason: printCheck.reason
@@ -343,7 +365,8 @@ export async function importDocument(
   }
 
   logger.info('document-store', 'Extraction quality OK', {
-    filename,
+    id,
+    ext,
     printableRatio: Math.round(printCheck.printableRatio * 100) / 100,
     textLength: extractedText.length
   })
@@ -369,10 +392,17 @@ export async function importDocument(
     updatedAt: now
   }
 
-  db.insert(schema.documents).values(doc).run()
+  try {
+    db.insert(schema.documents).values(doc).run()
+  } catch (err) {
+    await unlink(destPath).catch(() => {
+      /* best effort rollback */
+    })
+    throw err
+  }
   logger.info('document-store', 'Document imported', {
     id,
-    filename,
+    ext,
     wordCount,
     pageCount,
     detectedLanguage
@@ -392,26 +422,34 @@ export function getDocumentById(id: string): DoziiDocument | undefined {
  * fix). The file itself stays; only extractedText/wordCount/language/updatedAt
  * are refreshed. Runs through the same printability validation as fresh imports.
  */
-export async function reImportDocument(id: string): Promise<DoziiDocument> {
+export async function reImportDocument(
+  id: string,
+  onProgress?: OcrProgress
+): Promise<DoziiDocument> {
   const db = getDb()
   const doc = getDocumentById(id)
   if (!doc) {
     throw new Error(`Dokument ${id} nicht gefunden`)
   }
 
-  const ext = extname(doc.originalPath).toLowerCase()
-  logger.info('document-store', 'Re-importing document', {
-    id,
-    filename: doc.filename,
-    originalPath: doc.originalPath
-  })
+  const docsDir = getDocumentsDir()
+  if (!isInsideDir(docsDir, doc.originalPath)) {
+    logger.warn('document-store', 'Refusing to re-import file outside managed dir', { id })
+    throw new Error('Original-Datei liegt außerhalb des verwalteten Dokumentordners')
+  }
 
-  // Check the file still exists on disk
+  const ext = extname(doc.originalPath).toLowerCase()
+  logger.info('document-store', 'Re-importing document', { id, ext })
+
+  // Check the file still exists on disk and fits size limits
   const fileStat = await stat(doc.originalPath).catch(() => null)
   if (!fileStat || !fileStat.isFile()) {
     throw new Error(
       `Original-Datei nicht mehr vorhanden: "${doc.filename}" - bitte das Dokument neu importieren`
     )
+  }
+  if (fileStat.size === 0 || fileStat.size > MAX_FILE_SIZE_BYTES) {
+    throw new Error(`Original-Datei "${doc.filename}" ist leer oder überschreitet 200 MB`)
   }
 
   // Re-run extraction (same pipeline as fresh import)
@@ -420,15 +458,16 @@ export async function reImportDocument(id: string): Promise<DoziiDocument> {
   let ocrUsed: boolean
   let reImportWarning: string | null
   try {
-    const extracted = await extractTextByType(doc.originalPath, ext)
-    extractedText = extracted.text.trim()
+    const extracted = await extractTextByType(doc.originalPath, ext, onProgress)
+    const capped = capExtractedText(extracted.text.trim(), extracted.ocrWarning ?? null)
+    extractedText = capped.text
     pageCount = extracted.pageCount
     ocrUsed = extracted.ocrUsed
-    reImportWarning = extracted.ocrWarning ?? null
+    reImportWarning = capped.warning
   } catch (err) {
     logger.error('document-store', 'Re-import extraction failed', {
       id,
-      filename: doc.filename,
+      ext,
       error: err instanceof Error ? err.message : String(err)
     })
     throw new Error(
@@ -462,22 +501,27 @@ export async function reImportDocument(id: string): Promise<DoziiDocument> {
   const detectedLanguage = extractedText.length > 50 ? detectLanguage(extractedText) : null
   const now = new Date().toISOString()
 
-  db.update(schema.documents)
-    .set({
-      extractedText,
-      ocrUsed: ocrUsed ? 1 : 0,
-      importWarning: reImportWarning,
-      wordCount,
-      detectedLanguage,
-      pageCount,
-      updatedAt: now
-    })
-    .where(eq(schema.documents.id, id))
-    .run()
+  db.transaction((tx) => {
+    tx.update(schema.documents)
+      .set({
+        extractedText,
+        ocrUsed: ocrUsed ? 1 : 0,
+        importWarning: reImportWarning,
+        wordCount,
+        detectedLanguage,
+        pageCount,
+        updatedAt: now
+      })
+      .where(eq(schema.documents.id, id))
+      .run()
+    // Veralteten Ersteindruck und alte Fristen verwerfen, damit sie nicht dem neuen Text widersprechen.
+    tx.delete(schema.firstImpressions).where(eq(schema.firstImpressions.documentId, id)).run()
+    tx.delete(schema.deadlines).where(eq(schema.deadlines.documentId, id)).run()
+  })
 
   logger.info('document-store', 'Document re-imported successfully', {
     id,
-    filename: doc.filename,
+    ext,
     wordCount,
     pageCount,
     printableRatio: Math.round(printCheck.printableRatio * 100) / 100
@@ -498,10 +542,7 @@ export async function deleteDocument(id: string): Promise<void> {
   // Safety: only unlink files that live inside our managed documents dir
   const docsDir = getDocumentsDir()
   if (!isInsideDir(docsDir, doc.originalPath)) {
-    logger.warn('document-store', 'Refusing to unlink file outside managed dir', {
-      id,
-      originalPath: doc.originalPath
-    })
+    logger.warn('document-store', 'Refusing to unlink file outside managed dir', { id })
   } else {
     try {
       await unlink(doc.originalPath)
@@ -510,7 +551,6 @@ export async function deleteDocument(id: string): Promise<void> {
       if (code !== 'ENOENT') {
         logger.warn('document-store', 'Could not unlink document file', {
           id,
-          path: doc.originalPath,
           code,
           error: err instanceof Error ? err.message : String(err)
         })
@@ -578,8 +618,8 @@ export function searchDocuments(query: string): DocumentSummary[] {
     .from(schema.documents)
     .where(
       or(
-        sql`lower(${schema.documents.filename}) LIKE ${pattern} ESCAPE ${LIKE_ESCAPE_CHAR}`,
-        sql`lower(${schema.documents.extractedText}) LIKE ${pattern} ESCAPE ${LIKE_ESCAPE_CHAR}`
+        sql`u_lower(${schema.documents.filename}) LIKE ${pattern} ESCAPE ${LIKE_ESCAPE_CHAR}`,
+        sql`u_lower(${schema.documents.extractedText}) LIKE ${pattern} ESCAPE ${LIKE_ESCAPE_CHAR}`
       )
     )
     .orderBy(desc(schema.documents.createdAt))
@@ -609,21 +649,25 @@ const FORBIDDEN_FILENAME_CHARS = new Set([
   String.fromCharCode(92)
 ])
 
-function deriveTitle(text: string): string {
-  const firstLine = text
-    .split('\n')
-    .map((l) => l.trim())
-    .find((l) => l.length >= 3)
-  const base = (firstLine ?? 'Eingefuegter Text').slice(0, 60)
-  // Fuer Dateisysteme unzulaessige Zeichen ersetzen. Steuerzeichen sind
-  // bewusst dabei - die kommen aus kaputtem Copy-Paste oder PDF-Extraktion.
-  const cleaned = [...base]
+function sanitizeFilenamePart(raw: string): string {
+  const cleaned = [...raw.slice(0, 80)]
     .map((char) => {
       const code = char.codePointAt(0) ?? 0
       return code < 0x20 || FORBIDDEN_FILENAME_CHARS.has(char) ? ' ' : char
     })
     .join('')
-  return cleaned.replace(/\s+/g, ' ').trim()
+  return cleaned
+    .replace(/\s+/g, ' ')
+    .replace(/^\.+|\.+$/g, '')
+    .trim()
+}
+
+function deriveTitle(text: string): string {
+  const firstLine = text
+    .split('\n')
+    .map((l) => l.trim())
+    .find((l) => l.length >= 3)
+  return sanitizeFilenamePart((firstLine ?? 'Eingefügter Text').slice(0, 60)) || 'Eingefügter Text'
 }
 
 /**
@@ -638,7 +682,17 @@ export async function importTextDocument(payload: {
 }): Promise<DoziiDocument> {
   const extractedText = payload.text.trim()
   if (extractedText.length === 0) {
-    throw new Error('Der eingefuegte Text ist leer.')
+    throw new Error('Der eingefügte Text ist leer.')
+  }
+
+  const printCheck = checkPrintability(extractedText)
+  if (!printCheck.ok) {
+    logger.warn('document-store', 'Rejected text import due to low printability', {
+      printableRatio: printCheck.printableRatio,
+      controlRatio: printCheck.controlRatio,
+      reason: printCheck.reason
+    })
+    throw new Error(`Eingefügter Text konnte nicht verarbeitet werden: ${printCheck.reason}`)
   }
 
   const db = getDb()
@@ -647,7 +701,10 @@ export async function importTextDocument(payload: {
 
   const id = randomUUID()
   const destPath = join(docsDir, `${id}.txt`)
-  const title = (payload.title?.trim() || deriveTitle(extractedText)) + '.txt'
+  const rawTitle = payload.title?.trim()
+    ? sanitizeFilenamePart(payload.title.trim().replace(/\.txt$/i, ''))
+    : ''
+  const title = (rawTitle || deriveTitle(extractedText)) + '.txt'
 
   await writeFile(destPath, extractedText, 'utf-8')
 
@@ -672,7 +729,14 @@ export async function importTextDocument(payload: {
     updatedAt: now
   }
 
-  db.insert(schema.documents).values(doc).run()
+  try {
+    db.insert(schema.documents).values(doc).run()
+  } catch (err) {
+    await unlink(destPath).catch(() => {
+      /* best effort rollback */
+    })
+    throw err
+  }
   logger.info('document-store', 'Text document imported', { id, wordCount, detectedLanguage })
   return rowToDocument(doc as DocumentRow)
 }

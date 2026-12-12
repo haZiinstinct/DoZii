@@ -35,5 +35,6 @@ export function stripThinking(text: string): string {
   return cut === -1 ? cleaned : cleaned.slice(cut).trim()
 }
 
-/** `</think>` bzw. `</thinking>` allein am Zeilenanfang oder am Zeilenende. */
-const ORPHAN_CLOSE_RE = /(?:^|\n)[ \t]*<\/think(?:ing)?>|<\/think(?:ing)?>[ \t]*(?=\n|$)/gi
+/** `</think>`, `</thinking>` bzw. `</reasoning>` allein am Zeilenanfang oder am Zeilenende. */
+const ORPHAN_CLOSE_RE =
+  /(?:^|\n)[ \t]*<\/(?:think(?:ing)?|reasoning)>|<\/(?:think(?:ing)?|reasoning)>[ \t]*(?=\n|$)/gi

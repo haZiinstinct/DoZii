@@ -144,7 +144,7 @@ const PRIORITY: Record<RedactionKind, number> = {
  * Aktenzeichen als IBAN durchgehen. Leerzeichen und Kleinschreibung erlaubt.
  */
 export function isValidIban(value: string): boolean {
-  const compact = value.replace(/\s+/g, '').toUpperCase()
+  const compact = value.replace(/[\s\u00a0-]+/g, '').toUpperCase()
   if (!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(compact)) return false
 
   // Erste vier Zeichen ans Ende, Buchstaben als 10..35, Rest mod 97 muss 1 sein.
@@ -204,13 +204,13 @@ export function isValidLuhn(value: string): boolean {
  * in Vierergruppen, gross oder klein. Greedy - der Treffer sammelt auch Folgewoerter ein
  * ("... 0130 00 BIC COBADEFF"), deshalb kuerzt `refineIban` von hinten.
  */
-const IBAN_RE = /\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]){11,30}\b/gi
+const IBAN_RE = /\b[A-Z]{2}\d{2}(?:[ \u00a0-]?[A-Z0-9]){11,30}\b/gi
 
 /** 13-19 Ziffern, optional gruppiert. Erst Luhn entscheidet. */
-const CREDITCARD_RE = /\b\d(?:[ -]?\d){12,18}\b/g
+const CREDITCARD_RE = /\b\d(?:[ \u00a0-]?\d){12,18}\b/g
 
 /** Sozialversicherungsnummer: 12 150380 M 123 (Bereich, Geburtsdatum, Initial, Serie). */
-const SVNUMMER_RE = /\b\d{2} ?\d{6} ?[A-Z] ?\d{3}\b/g
+const SVNUMMER_RE = /\b\d{2}[ \u00a0-]?\d{6}[ \u00a0-]?[A-Z][ \u00a0-]?\d{3}\b/g
 
 /** Steuernummer mit Schraegstrichen: 12/345/67890 oder 123/456/78901. */
 const STEUERNUMMER_RE = /\b\d{2,3}\/\d{3}\/\d{4,5}\b/g
@@ -233,7 +233,7 @@ const BIC_RE =
  * kollidiert jede Ortsvorwahl damit. Schraegstriche gehoeren zur
  * Steuernummer - hier deshalb nur Leerzeichen als Trenner.
  */
-const STEUERID_RE = /\b[1-9](?: ?\d){10}\b/g
+const STEUERID_RE = /\b[1-9](?:[ \u00a0]?\d){10}\b/g
 
 /**
  * Mit Laengengrenzen (lokaler Teil 64, Label 63, hoechstens 8 Labels): ohne sie
@@ -243,12 +243,14 @@ const EMAIL_RE =
   /\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,8}\.[A-Za-z]{2,24}\b/g
 
 /**
- * Deutsche Telefonnummern: +49/0049 mit optionalem "(0)", oder national mit
- * fuehrender 0 und optionaler Klammer-Vorwahl. Trenner: Leerzeichen, Punkt,
- * Schraegstrich, Bindestrich.
+ * DACH-Telefonnummern (+49/0049, +43/0043, +41/0041 mit optionalem "(0)", oder
+ * national mit fuehrender 0). Trenner inkl. NBSP und "030 / 123456" bzw. "030 - 123456".
  */
-const PHONE_RE =
-  /(?<![\d/])(?:(?:\+|00)49[ ./-]?(?:\(0\)[ ./-]?)?|\(?0\d{2,5}\)?[ ./-]?)\d(?:[ ./-]?\d){4,13}(?!\d)/g
+const PHONE_SEP = '(?:[ \\u00a0]*[./-][ \\u00a0]*|[ \\u00a0])?'
+const PHONE_RE = new RegExp(
+  `(?<![\\d/])(?:(?:\\+|00)(?:49|43|41)${PHONE_SEP}(?:\\(0\\)${PHONE_SEP})?|\\(?0\\d{2,5}\\)?${PHONE_SEP})\\d(?:${PHONE_SEP}\\d){4,13}(?!\\d)`,
+  'g'
+)
 
 /**
  * Baustein fuer Aktenzeichen-Werte: "S 12 AS 345/26", "4 Ca 1234/24",
@@ -256,7 +258,8 @@ const PHONE_RE =
  * ("Ca", "Js") nur, wenn danach eine Zahl folgt - sonst frisst der Wert das
  * naechste Wort ("Az. 12/345 Bitte ...").
  */
-const REF_TOKEN = '(?:[A-Z]{1,4}(?![a-z])|[A-Z][a-z]{1,3}(?=[ ./-]\\d)|[A-Za-z]{0,4}\\d+[A-Za-z]?)'
+const REF_TOKEN =
+  '(?:[A-Z]{1,4}(?![a-z])|[A-Z][a-z]{1,3}(?=[ ./-]\\d)|(?:[A-Za-z]{0,4}\\d+){1,4}[A-Za-z]{0,2})'
 // Hoechstens 8 Bausteine: ohne Grenze lief die Suche auf langen Ketten wie
 // "A1-A1-A1-..." quadratisch (20 000 Bausteine: 2 s).
 const REF_VALUE = `${REF_TOKEN}(?:[ ./-]${REF_TOKEN}){0,7}`
@@ -264,9 +267,9 @@ const REF_VALUE = `${REF_TOKEN}(?:[ ./-]${REF_TOKEN}){0,7}`
 /** Trennung zwischen Schluesselwort und Wert: "Az. ", "Nr.: ", " - ". */
 const KEY_SEPARATOR = '[ \\t]*[:.-]{0,2}[ \\t]*'
 
-/** "Kundennummer" / "Kunden-Nr" / "Kundennr" aus einem Wortstamm. */
+/** "Kundennummer" / "Kunden-Nummer" / "Kunden-Nr" / "Kundennr" aus einem Wortstamm. */
 function numberKeyword(stem: string): string {
-  return `${stem}(?:nummer|-?[Nn]r)`
+  return `${stem}(?:-?[Nn]ummer|-?[Nn]r)`
 }
 
 /**
@@ -276,7 +279,8 @@ function numberKeyword(stem: string): string {
  */
 const AKTENZEICHEN_RE = new RegExp(
   '\\b(?:[Aa]ktenzeichen|[Aa][Zz]|[Gg]esch(?:äfts|aefts)zeichen|[Gg]esch\\.-?Z|' +
-    `${numberKeyword('[Vv]organgs')})${KEY_SEPARATOR}(${REF_VALUE})`,
+    '[Uu]nser[ \\t]+[Zz]eichen|[Kk]assenzeichen|[Bb]uchungszeichen|' +
+    `${numberKeyword('[Vv]organgs')}|${numberKeyword('[Ff]all')})${KEY_SEPARATOR}(${REF_VALUE})`,
   'g'
 )
 
@@ -291,15 +295,18 @@ const KUNDENNUMMER_RE = new RegExp(
       numberKeyword('[Mm]itglieds'),
       numberKeyword('[Pp]ersonal'),
       numberKeyword('[Vv]ersicherten'),
-      numberKeyword('[Vv]ersicherungs')
+      numberKeyword('[Vv]ersicherungs'),
+      numberKeyword('[Bb]eitrags'),
+      numberKeyword('BG'),
+      numberKeyword('[Bb]edarfsgemeinschafts')
     ].join('|') +
     `)${KEY_SEPARATOR}(${REF_VALUE})`,
   'g'
 )
 
 const DATE_VALUE =
-  '(?:\\d{1,2}\\. ?\\d{1,2}\\. ?\\d{2,4}' +
-  `|\\d{1,2}\\. ?(?:${MONTHS_FULL_CAPITALIZED_PATTERN}) \\d{4}` +
+  '(?:\\d{1,2}\\.[ \\u00a0]?\\d{1,2}\\.[ \\u00a0]?\\d{2,4}' +
+  `|\\d{1,2}\\.[ \\u00a0]?(?:${MONTHS_FULL_CAPITALIZED_PATTERN})[ \\u00a0]\\d{4}` +
   '|\\d{4}-\\d{2}-\\d{2})'
 
 /** Geburtsdatum nur mit Schluesselwort - sonst faellt jedes Bescheiddatum darunter. */
@@ -359,14 +366,16 @@ function collect(text: string, re: RegExp, kind: RedactionKind, refine?: Refine)
  * Pruefsumme stimmt. "DE89 3704 0044 0532 0130 00 BIC XY" -> nur die IBAN.
  */
 function refineIban(candidate: string): string | null {
-  const groups = candidate.split(' ')
-  for (let count = groups.length; count >= 1; count--) {
-    const slice = groups.slice(0, count).join(' ')
+  // Trennzeichen (Leerzeichen, NBSP, Bindestrich) beim Kuerzen erhalten,
+  // damit die Original-Offsets exakt bleiben.
+  const tokens = candidate.split(/([ \u00a0-]+)/)
+  for (let count = tokens.length; count >= 1; count -= 2) {
+    const slice = tokens.slice(0, count).join('')
     if (isValidIban(slice)) return slice
   }
-  // Ohne Leerzeichen geschrieben und direkt gefolgt von Text
+  // Ohne Trenner geschrieben und direkt gefolgt von Text
   // ("IBAN:DE89370400440532013000BIC:..."): zeichenweise von hinten kuerzen.
-  if (groups.length === 1) {
+  if (tokens.length === 1) {
     for (let length = Math.min(candidate.length, 34); length >= 15; length--) {
       const slice = candidate.slice(0, length)
       if (isValidIban(slice)) return slice
@@ -410,18 +419,25 @@ function refineCreditCard(candidate: string): string | null {
  * Konto- oder Kundennummer, die nur zufaellig wie eine Vorwahl beginnt.
  */
 function refinePhone(candidate: string, before: string): string | null {
-  const digits = candidate.replace(/\D/g, '')
-  const international = /^(?:\+|00)49/.test(candidate)
+  // Fuer die E.164-Laengenpruefung fuehrendes "00" und optionales "(0)" abziehen,
+  // sonst sprengt z.B. "0049 (0) 30 12345678" (15 Rohziffern) das Limit von 14.
+  const international = /^(?:\+|00)(?:49|43|41)/.test(candidate)
+  const normalizedForLen = international
+    ? candidate.replace(/^00/, '').replace(/\(0\)/, '')
+    : candidate
+  const digits = normalizedForLen.replace(/\D/g, '')
   const max = international ? 14 : 13
   const min = international ? 9 : 7
   if (digits.length < min || digits.length > max) return null
-  // Steht eine Nummernart davor, ist es keine Rufnummer: "Bescheid-Nr.
-  // 0123/456789", "Kto 012345678".
-  if (NUMBER_CONTEXT_RE.test(before)) return null
+  // Steht eine nicht-telefonische Nummernart davor, ist es keine Rufnummer:
+  // "Bescheid-Nr. 0123/456789", "Kto 012345678". "Telefonnummer"/"Rufnummer"/
+  // "Tel.-Nr." duerfen dagegen NICHT durch NUMBER_CONTEXT_RE blockiert werden.
+  const isPhoneContext = PHONE_CONTEXT_RE.test(before)
+  if (!isPhoneContext && NUMBER_CONTEXT_RE.test(before)) return null
   // Ohne Trenner und ohne Laendervorwahl sieht jede Ziffernfolge mit 0 vorn
   // wie eine Rufnummer aus - dann nur mit "Tel."/"Fax" usw. davor.
-  const separated = /[ ./()-]/.test(candidate)
-  if (!international && !separated && !PHONE_CONTEXT_RE.test(before)) return null
+  const separated = /[ \u00a0./()-]/.test(candidate)
+  if (!international && !separated && !isPhoneContext) return null
   return candidate
 }
 
@@ -489,12 +505,24 @@ function resolveOverlaps(candidates: RawSpan[]): RawSpan[] {
     return a.start - b.start
   })
 
+  // Sortiert nach `start` halten und per Binaersuche Nachbarn pruefen -> O(K log K) statt O(K^2).
   const kept: RawSpan[] = []
   for (const candidate of byRelevance) {
-    const collides = kept.some((span) => candidate.start < span.end && span.start < candidate.end)
-    if (!collides) kept.push(candidate)
+    let lo = 0
+    let hi = kept.length
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (kept[mid].start < candidate.start) lo = mid + 1
+      else hi = mid
+    }
+    const prev = lo > 0 ? kept[lo - 1] : undefined
+    const next = lo < kept.length ? kept[lo] : undefined
+    if ((prev && candidate.start < prev.end) || (next && next.start < candidate.end)) {
+      continue
+    }
+    kept.splice(lo, 0, candidate)
   }
-  return kept.sort((a, b) => a.start - b.start)
+  return kept
 }
 
 function buildReplacement(kind: RedactionKind, original: string, keepLastChars: number): string {

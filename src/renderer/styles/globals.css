@@ -1,6 +1,10 @@
 @import 'tailwindcss';
 
-/* Self-hosted fonts - KEIN CDN, 100% offline */
+/* Self-hosted fonts - KEIN CDN, 100% offline.
+ * Nur Gewicht 400 deklarieren: die WOFF2-Dateien enthalten den statischen
+ * Regular-Schnitt; falsche 600/700-@font-face-Eintraege wuerden Chromium
+ * signalisieren, dass die 400-Datei bereits fett sei, und das gesamte
+ * Fett-Synthetisieren (font-semibold/font-bold) in der App abschalten. */
 @font-face {
   font-family: 'Inter';
   font-style: normal;
@@ -10,33 +14,9 @@
 }
 
 @font-face {
-  font-family: 'Inter';
-  font-style: normal;
-  font-weight: 600;
-  font-display: swap;
-  src: url('../../../resources/fonts/inter-latin.woff2') format('woff2');
-}
-
-@font-face {
-  font-family: 'Inter';
-  font-style: normal;
-  font-weight: 700;
-  font-display: swap;
-  src: url('../../../resources/fonts/inter-latin.woff2') format('woff2');
-}
-
-@font-face {
   font-family: 'JetBrains Mono';
   font-style: normal;
   font-weight: 400;
-  font-display: swap;
-  src: url('../../../resources/fonts/jetbrains-mono-latin.woff2') format('woff2');
-}
-
-@font-face {
-  font-family: 'JetBrains Mono';
-  font-style: normal;
-  font-weight: 700;
   font-display: swap;
   src: url('../../../resources/fonts/jetbrains-mono-latin.woff2') format('woff2');
 }
@@ -102,19 +82,26 @@ html[data-theme='light'] {
   --color-brand-card: #ffffff;
   --color-brand-card-hover: #f1f5f9;
 
-  --color-brand-cyan: #0891b2;
-  --color-brand-cyan-dim: #0e7490;
-  --color-brand-cyan-glow: rgba(8, 145, 178, 0.15);
+  /* WCAG AA (>= 4.5:1) auf Weiss und #f8fafc */
+  --color-brand-cyan: #0e7490;
+  --color-brand-cyan-dim: #155e75;
+  --color-brand-cyan-glow: rgba(14, 116, 144, 0.14);
 
-  --color-brand-border: rgba(15, 23, 42, 0.12);
-  --color-brand-border-hover: rgba(8, 145, 178, 0.3);
+  --color-brand-border: rgba(15, 23, 42, 0.14);
+  --color-brand-border-hover: rgba(14, 116, 144, 0.38);
 
   --color-brand-text: #1e293b;
-  --color-brand-text-dim: #64748b;
+  --color-brand-text-dim: #475569;
   --color-brand-text-bright: #0f172a;
 }
 
 /* Global styles */
+html,
+body,
+#root {
+  height: 100%;
+}
+
 html {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -234,10 +221,12 @@ html[data-contrast='high'] {
 
 html[data-contrast='high'][data-theme='light'] {
   --color-brand-text: #0f172a;
-  --color-brand-text-dim: #334155;
+  --color-brand-text-dim: #1e293b;
   --color-brand-text-bright: #000000;
-  --color-brand-border: rgba(15, 23, 42, 0.35);
-  --color-brand-border-hover: rgba(8, 145, 178, 0.6);
+  --color-brand-cyan: #155e75;
+  --color-brand-cyan-dim: #164e63;
+  --color-brand-border: rgba(15, 23, 42, 0.38);
+  --color-brand-border-hover: rgba(21, 94, 117, 0.65);
   --color-brand-card: #ffffff;
 }
 

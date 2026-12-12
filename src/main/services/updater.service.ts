@@ -64,11 +64,30 @@ export function initUpdater(): void {
   })
 
   if (getSettings().autoUpdateCheck) {
-    // Erst nach dem App-Start pruefen, damit der Start nicht am Netz haengt
-    setTimeout(() => {
-      void checkForUpdates()
+    // Erst nach dem App-Start pruefen, damit der Start nicht am Netz haengt.
+    // Im Timer nochmals pruefen, falls der Nutzer die Option inzwischen deaktiviert hat.
+    const timer = setTimeout(() => {
+      if (getSettings().autoUpdateCheck) {
+        void checkForUpdates()
+      }
     }, 10_000)
+    timer.unref()
   }
+}
+
+export function friendlyUpdateError(raw: string): string {
+  if (
+    /net::ERR_|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|timeout|network/i.test(raw)
+  ) {
+    return 'Update-Server nicht erreichbar. Bitte Internetverbindung prüfen oder später erneut versuchen.'
+  }
+  if (/ENOSPC|no space/i.test(raw)) {
+    return 'Nicht genug freier Speicherplatz für das Update.'
+  }
+  if (/sha512|checksum|signature|integrity/i.test(raw)) {
+    return 'Die Prüfsumme des Updates stimmt nicht überein. Der Download wurde aus Sicherheitsgründen abgebrochen.'
+  }
+  return raw
 }
 
 export async function checkForUpdates(): Promise<UpdateStatus> {
@@ -78,17 +97,24 @@ export async function checkForUpdates(): Promise<UpdateStatus> {
   try {
     await autoUpdater.checkForUpdates()
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err)
-    logger.warn('updater', 'Update-Check fehlgeschlagen', { error: message })
-    broadcast({ state: 'error', message })
+    const raw = err instanceof Error ? err.message : String(err)
+    // autoUpdater feuert oft zuerst das 'error'-Event und wirft danach denselben Fehler.
+    if (currentStatus.state !== 'error') {
+      logger.warn('updater', 'Update-Check fehlgeschlagen', { error: raw })
+      broadcast({ state: 'error', message: friendlyUpdateError(raw) })
+    }
   }
   return currentStatus
 }
 
 export async function downloadUpdate(): Promise<void> {
+  if (!app.isPackaged) {
+    throw new Error('Update-Download ist im Dev-Build deaktiviert')
+  }
   await autoUpdater.downloadUpdate()
 }
 
 export function installUpdate(): void {
+  if (!app.isPackaged) return
   autoUpdater.quitAndInstall()
 }

@@ -3,7 +3,6 @@ import { X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { GlossaryEntry } from '@shared/glossary'
 import type { GlossaryMatch } from '@shared/glossary-match'
-import { findGlossaryMatches } from '@shared/glossary-match'
 
 interface GlossaryTextProps {
   text: string
@@ -19,31 +18,73 @@ interface Segment {
 /** Mehr Treffer pro Textblock ueberfrachten den Absatz mehr als sie helfen. */
 const MAX_MATCHES = 25
 
+type MatcherFn = typeof import('@shared/glossary-match').findGlossaryMatches
+
+/**
+ * Das deutsche Rechtsglossar (97 KB) wird erst lazy nachgeladen, wenn die
+ * Oberflaeche tatsaechlich auf Deutsch steht und GlossaryText gerendert wird.
+ * So belastet es weder den Start-Chunk noch andere Sprachen oder Analyse-Modi.
+ */
+let cachedMatcher: MatcherFn | null = null
+let matcherPromise: Promise<MatcherFn | null> | null = null
+
+function loadGlossaryMatcher(): Promise<MatcherFn | null> {
+  if (cachedMatcher) return Promise.resolve(cachedMatcher)
+  matcherPromise ??= import('@shared/glossary-match')
+    .then((mod) => {
+      cachedMatcher = mod.findGlossaryMatches
+      return cachedMatcher
+    })
+    .catch(() => null)
+  return matcherPromise
+}
+
 /** Ein Fehler im Matcher darf nie den Fliesstext verschlucken. */
-function safeMatches(text: string): GlossaryMatch[] {
+function safeMatches(matcher: MatcherFn | null, text: string): GlossaryMatch[] {
+  if (!matcher) return []
   try {
-    return findGlossaryMatches(text, { maxMatches: MAX_MATCHES, uniqueTerms: true })
+    return matcher(text, { maxMatches: MAX_MATCHES, uniqueTerms: true })
   } catch {
     return []
   }
 }
 
 /**
- * Rendert Fliesstext und unterstreicht Fachbegriffe, die im Glossar stehen.
- * Ein Klick oeffnet die Erklaerung direkt neben dem Wort - kein Portal, damit
- * das Popover mit dem Text mitscrollt.
- *
- * Reine Darstellung: das Glossar ist eine lokale Datentabelle, kein Modellaufruf.
+ * Rendert Fliesstext und unterstreicht Fachbegriffe, die im deutschen Glossar stehen.
+ * In nicht-deutschen UI-Sprachen bleibt der Text ohne deutsche Glossar-Popovers.
  */
 export function GlossaryText({ text, className }: GlossaryTextProps): React.ReactElement {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const isGerman = i18n.language === 'de'
+  const [matcher, setMatcher] = useState<MatcherFn | null>(() => (isGerman ? cachedMatcher : null))
   const [openIndex, setOpenIndex] = useState<number | null>(null)
   const containerRef = useRef<HTMLSpanElement>(null)
   const triggerRefs = useRef<Map<number, HTMLButtonElement>>(new Map())
 
+  useEffect(() => {
+    if (!isGerman) return
+    if (cachedMatcher) {
+      setMatcher(() => cachedMatcher)
+      return
+    }
+    let active = true
+    void loadGlossaryMatcher().then((fn) => {
+      if (active && fn) setMatcher(() => fn)
+    })
+    return () => {
+      active = false
+    }
+  }, [isGerman])
+
+  // Popover schliessen, wenn der zugrunde liegende Text wechselt.
+  useEffect(() => {
+    setOpenIndex(null)
+  }, [text])
+
   const segments = useMemo<Segment[]>(() => {
     if (!text) return []
-    const matches = safeMatches(text)
+    if (!isGerman || !matcher) return [{ text, entry: null }]
+    const matches = safeMatches(matcher, text)
     if (matches.length === 0) return [{ text, entry: null }]
 
     const sorted = [...matches].sort((a, b) => a.start - b.start)
@@ -58,7 +99,7 @@ export function GlossaryText({ text, className }: GlossaryTextProps): React.Reac
     }
     if (cursor < text.length) out.push({ text: text.slice(cursor), entry: null })
     return out
-  }, [text])
+  }, [text, isGerman, matcher])
 
   // Escape und Klick ausserhalb schliessen das Popover.
   useEffect(() => {

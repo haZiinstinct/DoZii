@@ -103,6 +103,13 @@ describe('sanitizeLogLine', () => {
   it('laesst kurze technische Angaben stehen', () => {
     expect(sanitizeLogLine('model "qwen3:4b" not found')).toBe('model "qwen3:4b" not found')
   })
+
+  it('kuerzt Windows-Pfade mit Leerzeichen und kurze Dateinamen in Anfuehrungszeichen', () => {
+    expect(
+      sanitizeLogLine('Import failed for C:\\Users\\Max Mustermann\\Mein Zeugnis 2026.pdf')
+    ).toBe('Import failed for <pfad>')
+    expect(sanitizeLogLine('Cannot read "Mietvertrag.pdf"')).toBe('Cannot read "<datei entfernt>"')
+  })
 })
 
 describe('githubIssueUrl', () => {

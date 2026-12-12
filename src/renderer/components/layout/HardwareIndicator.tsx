@@ -35,7 +35,7 @@ function BarRow({ label, icon, percent, detail, title }: BarRowProps) {
   const clamped = Math.max(0, Math.min(100, Math.round(percent)))
   return (
     <div className="space-y-1" title={title}>
-      <div className="flex items-center gap-1.5 text-[10px] text-brand-text-dim">
+      <div className="flex items-center gap-1.5 text-[0.6875rem] text-brand-text-dim">
         <span className="flex h-3 w-3 items-center justify-center">{icon}</span>
         <span className="font-mono uppercase tracking-wider">{label}</span>
         <span className="ms-auto font-mono tabular-nums text-brand-text">{clamped}%</span>
@@ -46,7 +46,7 @@ function BarRow({ label, icon, percent, detail, title }: BarRowProps) {
           style={{ width: `${clamped}%` }}
         />
       </div>
-      {detail && <p className="ps-[18px] text-[9px] text-brand-text-dim/70">{detail}</p>}
+      {detail && <p className="ps-[1.125rem] text-[0.625rem] text-brand-text-dim/80">{detail}</p>}
     </div>
   )
 }
@@ -86,7 +86,7 @@ export function HardwareIndicator() {
         {primaryModel ? (
           <>
             <span
-              className={`flex-1 truncate font-mono text-[11px] ${
+              className={`flex-1 truncate font-mono text-[0.6875rem] ${
                 isActive ? 'text-brand-cyan' : 'text-brand-text'
               }`}
               title={primaryModel.name}
@@ -94,7 +94,7 @@ export function HardwareIndicator() {
               {primaryModel.name}
             </span>
             <span
-              className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase ${
+              className={`rounded px-1.5 py-0.5 font-mono text-[0.625rem] font-bold uppercase ${
                 primaryModel.runningOn === 'gpu'
                   ? 'bg-brand-cyan/20 text-brand-cyan'
                   : primaryModel.runningOn === 'hybrid'
@@ -113,7 +113,7 @@ export function HardwareIndicator() {
             </span>
           </>
         ) : (
-          <span className="flex-1 text-[11px] text-brand-text-dim/70">
+          <span className="flex-1 text-[0.6875rem] text-brand-text-dim/80">
             {metrics ? t('hardware.noModel') : t('hardware.waiting')}
           </span>
         )}
@@ -150,7 +150,7 @@ export function HardwareIndicator() {
 
       {/* Profile footer */}
       {hardware && (
-        <p className="mt-3 border-t border-brand-border pt-2 text-[9px] uppercase tracking-wider text-brand-text-dim">
+        <p className="mt-3 border-t border-brand-border pt-2 text-[0.625rem] uppercase tracking-wider text-brand-text-dim">
           {t('hardware.profile')}:{' '}
           <span className="text-brand-text-dim">{t(`profile.${hardware.profile}`)}</span>
         </p>

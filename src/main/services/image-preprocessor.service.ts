@@ -1,4 +1,3 @@
-import sharp from 'sharp'
 import type { AppSettings } from '@shared/types'
 
 export type OcrQuality = AppSettings['ocrQuality']
@@ -34,6 +33,8 @@ export async function preprocessImage(
 ): Promise<Buffer> {
   const profile = QUALITY_PROFILES[quality] ?? QUALITY_PROFILES.balanced
   try {
+    // Lazy-Import: natives sharp/libvips erst beim ersten Bild laden, nicht beim App-Start.
+    const { default: sharp } = await import('sharp')
     // .rotate() ohne Argument dreht nach dem EXIF-Orientierungs-Flag. Ohne das
     // landet ein Hochformat-Handyfoto quer in der Texterkennung - Tesseract
     // liest dann praktisch nichts, und der Nutzer sieht nur "kein Text gefunden".
@@ -62,7 +63,8 @@ export async function preprocessImage(
       .normalize()
     if (profile.sharpen) pipeline = pipeline.sharpen()
 
-    return await pipeline.toBuffer()
+    // Immer als PNG kodieren, damit WebP/TIFF/HEIF/BMP zuverlaessig von Tesseract gelesen werden.
+    return await pipeline.png().toBuffer()
   } catch (err) {
     const raw = err instanceof Error ? err.message : String(err)
     if (/pixel limit|limitInputPixels/i.test(raw)) {

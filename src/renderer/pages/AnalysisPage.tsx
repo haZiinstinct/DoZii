@@ -50,6 +50,8 @@ import { parsePlainLanguage } from '@/lib/parse-plain-language'
 import { parseContractCheck } from '@/lib/parse-contract'
 import { parseLetter } from '@/lib/parse-letter'
 import type { HighlightQuery } from '@/lib/highlight'
+import { scanKlauseln } from '@shared/klausel-radar'
+import { stripThinking } from '@shared/strip-thinking'
 import { DEFAULT_MODEL, isHeavyModeCapable } from '@shared/model-catalog'
 import { DiagnosticReportCard } from '@/components/DiagnosticReportCard'
 import { useTranslation } from 'react-i18next'
@@ -102,7 +104,7 @@ function phaseLabel(phase: AnalysisPhaseEvent): {
 export function AnalysisPage() {
   const [params] = useSearchParams()
   const navigate = useNavigate()
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const docId = params.get('doc')
   const mode = (params.get('mode') || 'plain') as AnalysisMode
   /** Kam der Nutzer ueber den Ein-Klick-Flow hierher? Dann erklaeren wir das kurz. */
@@ -126,6 +128,19 @@ export function AnalysisPage() {
   const speech = useSpeech()
 
   const responseRef = useRef<HTMLDivElement>(null)
+  const isNearBottomRef = useRef(true)
+  const pendingChunkRef = useRef('')
+  const rafRef = useRef<number | null>(null)
+  const exportNoticeTimerRef = useRef<number | undefined>(undefined)
+  const exportErrorTimerRef = useRef<number | undefined>(undefined)
+
+  const cancelPendingRaf = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current)
+      rafRef.current = null
+    }
+    pendingChunkRef.current = ''
+  }, [])
 
   // Streaming hooks - these centralize listener lifecycle so listeners
   // are always removed on unmount and before re-registering for a new run.
@@ -133,27 +148,56 @@ export function AnalysisPage() {
     window.api.analysis
   )
 
-  // Auto-scroll during analysis streaming
   useEffect(() => {
-    if (responseRef.current && analysis.kind === 'streaming') {
+    return () => {
+      cancelPendingRaf()
+      window.clearTimeout(exportNoticeTimerRef.current)
+      window.clearTimeout(exportErrorTimerRef.current)
+    }
+  }, [cancelPendingRaf])
+
+  const handleResponseScroll = useCallback(() => {
+    const el = responseRef.current
+    if (!el) return
+    isNearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+  }, [])
+
+  // Auto-scroll during analysis streaming only if the user hasn't scrolled up to read
+  useEffect(() => {
+    if (responseRef.current && analysis.kind === 'streaming' && isNearBottomRef.current) {
       responseRef.current.scrollTop = responseRef.current.scrollHeight
     }
   }, [analysis])
 
-  // Load chat history when docId changes
+  // Load document and reset per-document UI state when docId changes
   useEffect(() => {
+    setDoc(null)
+    setDocumentType(null)
+    setLetterNotes('')
+    setFreeQuestion('')
+    setAskedQuestion(null)
+    setShowOriginal(false)
+    setActiveQuoteId(null)
     if (!docId) return
+    let cancelled = false
     // Load the document so parsers can validate evidence quotes against it
     window.api.documents
       .getById(docId)
       .then((d) => {
-        if (d) setDoc(d)
+        if (!cancelled && d) setDoc(d)
       })
       .catch(logRejection('AnalysisPage', 'documents.getById'))
     window.api.documents
       .getFirstImpression(docId)
-      .then((fi) => setDocumentType(fi?.documentType ?? null))
-      .catch(() => setDocumentType(null))
+      .then((fi) => {
+        if (!cancelled) setDocumentType(fi?.documentType ?? null)
+      })
+      .catch(() => {
+        if (!cancelled) setDocumentType(null)
+      })
+    return () => {
+      cancelled = true
+    }
   }, [docId])
 
   /**
@@ -178,10 +222,21 @@ export function AnalysisPage() {
   const startAnalysis = useCallback(
     async (question?: string, extra?: AnalysisExtra) => {
       if (!docId) return
+      cancelPendingRaf()
+      speech.stop()
+      isNearBottomRef.current = true
       setAskedQuestion(question ?? null)
       setExportError(null)
       setShowOriginal(false)
       setAnalysis({ kind: 'streaming', text: '', phase: { kind: 'analyzing' } })
+
+      const flushChunks = (): void => {
+        rafRef.current = null
+        const chunk = pendingChunkRef.current
+        if (!chunk) return
+        pendingChunkRef.current = ''
+        setAnalysis((s) => (s.kind === 'streaming' ? { ...s, text: s.text + chunk } : s))
+      }
 
       await analysisStream.run(
         (runId) => window.api.analysis.run(docId, mode, question, extra, runId),
@@ -189,6 +244,9 @@ export function AnalysisPage() {
           // Beim Wechsel auf "verifizieren" oder "zusammenfuehren" wird `text`
           // zurueckgesetzt: die saubere Endausgabe ersetzt die Zwischenstaende.
           onPhase: (phase) => {
+            if (phase.kind === 'verifying' || phase.kind === 'merging') {
+              cancelPendingRaf()
+            }
             setAnalysis((s) => {
               if (s.kind !== 'streaming') return s
               if (phase.kind === 'verifying' || phase.kind === 'merging') {
@@ -197,12 +255,24 @@ export function AnalysisPage() {
               return { ...s, phase }
             })
           },
+          onReset: () => {
+            cancelPendingRaf()
+            setAnalysis((s) => (s.kind === 'streaming' ? { ...s, text: '' } : s))
+          },
           onChunk: (chunk) => {
-            setAnalysis((s) => (s.kind === 'streaming' ? { ...s, text: s.text + chunk } : s))
+            pendingChunkRef.current += chunk
+            if (rafRef.current === null) {
+              rafRef.current = requestAnimationFrame(flushChunks)
+            }
           },
           onComplete: (result) => {
+            const trailing = pendingChunkRef.current
+            cancelPendingRaf()
             setAnalysis((s) => {
-              const text = s.kind === 'streaming' ? s.text : ''
+              const streamed = (s.kind === 'streaming' ? s.text : '') + trailing
+              // Bevorzuge das final gespeicherte Ergebnis aus dem Hauptprozess
+              // (wichtig bei Pass-2-Fallback auf Pass 1 oder nicht gestreamten Zeilen).
+              const text = result?.analysis?.result || streamed
               if (result?.aborted) {
                 // Freeform re-opens the input after abort so user can ask again
                 if (mode === 'freeform') {
@@ -214,16 +284,18 @@ export function AnalysisPage() {
             })
           },
           onError: (err) => {
+            const trailing = pendingChunkRef.current
+            cancelPendingRaf()
             setAnalysis((s) => ({
               kind: 'error',
               message: err,
-              partial: s.kind === 'streaming' ? s.text : ''
+              partial: (s.kind === 'streaming' ? s.text : '') + trailing
             }))
           }
         }
       )
     },
-    [docId, mode, analysisStream]
+    [docId, mode, analysisStream, cancelPendingRaf, speech]
   )
 
   // Automatisch starten - ausser bei Modi, die erst eine Eingabe brauchen:
@@ -234,14 +306,18 @@ export function AnalysisPage() {
   // wer aus einer fertigen Analyse heraus "Antwort schreiben" waehlte, sah nie
   // die Briefart-Auswahl, sondern weiter das alte Ergebnis.
   useEffect(() => {
+    speech.stop()
+    cancelPendingRaf()
     if (!docId) return
     if (mode === 'freeform' || mode === 'letter') {
+      void analysisStream.abort()
+      analysisStream.cleanup()
       setAnalysis({ kind: 'idle' })
       setAskedQuestion(null)
       setShowOriginal(false)
       return
     }
-    startAnalysis()
+    void startAnalysis()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [docId, mode])
 
@@ -270,16 +346,20 @@ export function AnalysisPage() {
 
   // Hinweise aus dem Export-Menue verschwinden nach ein paar Sekunden wieder.
   const clearExportMessages = useCallback(() => {
+    window.clearTimeout(exportNoticeTimerRef.current)
+    window.clearTimeout(exportErrorTimerRef.current)
     setExportError(null)
     setExportNotice(null)
   }, [])
   const showExportNotice = useCallback((message: string) => {
     setExportNotice(message)
-    setTimeout(() => setExportNotice(null), 8000)
+    window.clearTimeout(exportNoticeTimerRef.current)
+    exportNoticeTimerRef.current = window.setTimeout(() => setExportNotice(null), 8000)
   }, [])
   const showExportError = useCallback((message: string) => {
     setExportError(message)
-    setTimeout(() => setExportError(null), 8000)
+    window.clearTimeout(exportErrorTimerRef.current)
+    exportErrorTimerRef.current = window.setTimeout(() => setExportError(null), 8000)
   }, [])
 
   const handleCopy = useCallback((text: string) => {
@@ -297,7 +377,7 @@ export function AnalysisPage() {
     try {
       switch (mode) {
         case 'plain':
-          return { type: 'plain' as const, data: parsePlainLanguage(analysis.text) }
+          return { type: 'plain' as const, data: parsePlainLanguage(analysis.text, docText) }
         case 'grammar':
           return { type: 'grammar' as const, data: parseGrammar(analysis.text, docText) }
         case 'formulation':
@@ -344,16 +424,35 @@ export function AnalysisPage() {
         }))
     }
     if (parsed.type === 'contract' && parsed.data) {
-      return parsed.data.clauses
+      const queries: HighlightQuery[] = []
+      const seenQuotes = new Set<string>()
+      parsed.data.clauses
         .filter((clause) => clause.verified && clause.quote)
-        .map((clause, idx) => ({
-          id: `clause-${idx}`,
-          quote: clause.quote,
-          severity: clause.severity
-        }))
+        .forEach((clause, idx) => {
+          seenQuotes.add(clause.quote)
+          queries.push({
+            id: `clause-${idx}`,
+            quote: clause.quote,
+            severity: clause.severity
+          })
+        })
+      // Auch Klausel-Radar-Treffer in die Highlight-Liste aufnehmen, damit
+      // "Im Dokument zeigen" auf Radar-Karten ebenfalls die Fundstelle anspringt.
+      if (doc?.extractedText) {
+        for (const finding of scanKlauseln(doc.extractedText)) {
+          if (!finding.quote || seenQuotes.has(finding.quote)) continue
+          seenQuotes.add(finding.quote)
+          queries.push({
+            id: `radar-${finding.id}`,
+            quote: finding.quote,
+            severity: finding.severity
+          })
+        }
+      }
+      return queries
     }
     return []
-  }, [parsed])
+  }, [parsed, doc])
 
   const handleShowInText = useCallback(
     (quote: string) => {
@@ -386,7 +485,7 @@ export function AnalysisPage() {
   const modelTooSmall =
     EVIDENCE_MODES.has(mode) && selectedModel.length > 0 && !isHeavyModeCapable(selectedModel)
 
-  /** Was vorgelesen wird: die Kernaussagen, nicht das rohe Markdown. */
+  /** Was vorgelesen wird: die Kernaussagen als Prosa, niemals rohes JSON oder Markdown. */
   const speakableText = useMemo(() => {
     if (analysis.kind !== 'done') return ''
     if (parsed?.type === 'plain' && parsed.data) {
@@ -395,19 +494,73 @@ export function AnalysisPage() {
         .filter(Boolean)
         .join('. ')
     }
-    if (parsed?.type === 'letter' && parsed.data) return parsed.data.body
-    // Markdown-Auszeichnung entfernen, damit nicht "Sternchen Sternchen" vorgelesen wird.
-    return analysis.text
+    if (parsed?.type === 'letter' && parsed.data) {
+      return [parsed.data.subject, parsed.data.body].filter(Boolean).join('. ')
+    }
+    if (parsed?.type === 'contract' && parsed.data) {
+      const c = parsed.data
+      return [
+        c.overallRisk.reasoning,
+        c.summary,
+        ...c.clauses
+          .filter((cl) => cl.verified)
+          .map((cl) => [cl.title, cl.plain].filter(Boolean).join(': '))
+      ]
+        .filter(Boolean)
+        .join('. ')
+    }
+    if (parsed?.type === 'arbeitszeugnis' && parsed.data) {
+      const a = parsed.data
+      const gradeIntro = a.notGenuineZeugnis
+        ? ''
+        : a.contentGrade.conflicted
+          ? a.contentGrade.reasoning
+          : `${t('results.az.note')} ${a.contentGrade.grade}, ${a.contentGrade.label ?? ''}. ${a.contentGrade.reasoning}`
+      return [gradeIntro, a.summary, ...a.codedPhrases.map((cp) => `${cp.phrase}: ${cp.decoded}`)]
+        .filter(Boolean)
+        .join('. ')
+    }
+    if (parsed?.type === 'summary' && parsed.data) {
+      const s = parsed.data
+      return [s.title, s.summary, ...s.keyPoints, ...s.actionItems.map((i) => i.text)]
+        .filter(Boolean)
+        .join('. ')
+    }
+    if (parsed?.type === 'grammar' && parsed.data) {
+      const g = parsed.data
+      return [
+        g.overall.quality,
+        g.overall.summary,
+        ...g.errors.map((e) => `${e.type}: ${e.original} -> ${e.correction}`)
+      ]
+        .filter(Boolean)
+        .join('. ')
+    }
+    if (parsed?.type === 'formulation' && parsed.data) {
+      const f = parsed.data
+      return [f.toneRecommendation, f.overallImpression, f.revisedFullText]
+        .filter(Boolean)
+        .join('. ')
+    }
+    // Markdown-Auszeichnung und Denkbloecke entfernen, damit nicht "Sternchen" vorgelesen wird.
+    return stripThinking(analysis.text)
       .replace(/[#*_`>|-]/g, ' ')
       .replace(/\s+/g, ' ')
       .trim()
-  }, [analysis, parsed])
+  }, [analysis, parsed, t])
 
   if (!docId) {
     return (
-      <div className="flex h-full flex-col items-center justify-center text-center">
-        <FileSearch size={28} className="mb-4 text-brand-cyan" aria-hidden="true" />
+      <div className="flex h-full flex-col items-center justify-center gap-4 text-center">
+        <FileSearch size={28} className="text-brand-cyan" aria-hidden="true" />
         <p className="text-brand-text-dim">{t('analysis.noDocument')}</p>
+        <button
+          type="button"
+          onClick={() => navigate('/')}
+          className="rounded-xl bg-brand-cyan px-5 py-2.5 text-sm font-semibold text-brand-dark transition-colors hover:bg-brand-cyan-dim"
+        >
+          {t('nav.upload')}
+        </button>
       </div>
     )
   }
@@ -438,7 +591,7 @@ export function AnalysisPage() {
   return (
     <div className="flex h-full flex-col gap-4">
       {/* Header */}
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <button
           onClick={() => navigate(`/document/${docId}`)}
           aria-label={t('document.back')}
@@ -511,7 +664,10 @@ export function AnalysisPage() {
         {/* Vorlesen - fuer alle, die lange Texte nicht gut lesen koennen */}
         {analysis.kind === 'done' && speech.supported && speakableText.length > 0 && (
           <button
-            onClick={() => (speech.speaking ? speech.stop() : speech.speak(speakableText))}
+            type="button"
+            onClick={() =>
+              speech.speaking ? speech.stop() : speech.speak(speakableText, i18n.language)
+            }
             title={speech.speaking ? t('analysis.speakStop') : t('analysis.speak')}
             aria-label={speech.speaking ? t('analysis.speakStop') : t('analysis.speak')}
             className="flex items-center gap-1.5 rounded-lg border border-brand-border px-3 py-1.5 text-xs text-brand-text-dim transition-colors hover:border-brand-cyan/30 hover:text-brand-cyan"
@@ -603,7 +759,7 @@ export function AnalysisPage() {
             aria-label={t('analysis.send')}
             className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-cyan text-brand-dark transition-all hover:bg-brand-cyan-dim disabled:opacity-40"
           >
-            <Send size={16} aria-hidden="true" />
+            <Send size={16} className="rtl-flip" aria-hidden="true" />
           </button>
         </div>
       )}
@@ -635,7 +791,7 @@ export function AnalysisPage() {
 
       {/* Error */}
       {analysis.kind === 'error' && (
-        <div className="rounded-xl border border-brand-red/30 bg-brand-red/5 p-4">
+        <div role="alert" className="rounded-xl border border-brand-red/30 bg-brand-red/5 p-4">
           <p className="text-sm text-brand-red">{analysis.message}</p>
           {/*
             Hier und nicht nur in den Einstellungen: im Moment des Aergers
@@ -647,17 +803,17 @@ export function AnalysisPage() {
         </div>
       )}
       {exportError && (
-        <div className="rounded-xl border border-brand-red/30 bg-brand-red/5 p-4">
+        <div role="alert" className="rounded-xl border border-brand-red/30 bg-brand-red/5 p-4">
           <p className="text-sm text-brand-red">{exportError}</p>
         </div>
       )}
       {exportNotice && (
-        <div className="rounded-xl border border-brand-green/30 bg-brand-green/5 p-4">
+        <div role="status" className="rounded-xl border border-brand-green/30 bg-brand-green/5 p-4">
           <p className="break-all text-sm text-brand-green">{exportNotice}</p>
         </div>
       )}
       {chat.chat.kind === 'error' && (
-        <div className="rounded-xl border border-brand-red/30 bg-brand-red/5 p-4">
+        <div role="alert" className="rounded-xl border border-brand-red/30 bg-brand-red/5 p-4">
           <p className="text-sm text-brand-red">{chat.chat.message}</p>
         </div>
       )}
@@ -675,11 +831,13 @@ export function AnalysisPage() {
       {/* Analysis response area */}
       <div
         ref={responseRef}
+        onScroll={handleResponseScroll}
         className="flex-1 overflow-y-auto rounded-2xl border border-brand-border bg-brand-card/40 p-6"
       >
         {/* Briefart waehlen, bevor es losgeht */}
         {mode === 'letter' && analysis.kind === 'idle' && (
           <LetterKindPicker
+            key={docId}
             suggested={suggestedLetterKind}
             notes={letterNotes}
             onNotesChange={setLetterNotes}
@@ -719,6 +877,7 @@ export function AnalysisPage() {
               <ArbeitszeugnisDecoder
                 key={resultKey}
                 result={parsed.data}
+                onShowInText={handleShowInText}
                 documentText={doc?.extractedText}
               />
             ) : parsed.type === 'contract' && parsed.data ? (
@@ -760,8 +919,6 @@ export function AnalysisPage() {
       {/* Chat input */}
       {showChat && (
         <ChatInput
-          value={chat.input}
-          onChange={chat.setInput}
           onSend={chat.send}
           onStop={chat.stop}
           streaming={chat.chat.kind === 'streaming'}

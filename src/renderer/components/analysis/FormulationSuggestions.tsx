@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { FileText, ArrowRight, Copy, Check } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { FormulationResult } from '@/lib/parse-analysis'
@@ -8,9 +8,12 @@ interface Props {
   result: FormulationResult
 }
 
-export function FormulationSuggestions({ result }: Props) {
+export const FormulationSuggestions = memo(function FormulationSuggestions({ result }: Props) {
   const { t } = useTranslation()
   const [copied, setCopied] = useState(false)
+  const copiedTimerRef = useRef<number | undefined>(undefined)
+
+  useEffect(() => () => window.clearTimeout(copiedTimerRef.current), [])
 
   const handleCopy = () => {
     if (!result.revisedFullText) return
@@ -18,7 +21,8 @@ export function FormulationSuggestions({ result }: Props) {
       .writeText(result.revisedFullText)
       .then(() => {
         setCopied(true)
-        setTimeout(() => setCopied(false), 2000)
+        window.clearTimeout(copiedTimerRef.current)
+        copiedTimerRef.current = window.setTimeout(() => setCopied(false), 2000)
       })
       .catch(logRejection('FormulationSuggestions', 'clipboard.writeText'))
   }
@@ -68,7 +72,7 @@ export function FormulationSuggestions({ result }: Props) {
                 </span>
                 <span className="text-sm font-semibold text-brand-text-bright">{s.title}</span>
                 {s.category && (
-                  <span className="rounded-lg border border-brand-cyan/20 bg-brand-cyan/10 px-2 py-0.5 text-[10px] font-semibold uppercase text-brand-cyan">
+                  <span className="rounded-lg border border-brand-cyan/20 bg-brand-cyan/10 px-2 py-0.5 text-[0.6875rem] font-semibold uppercase text-brand-cyan">
                     {s.category}
                   </span>
                 )}
@@ -76,19 +80,23 @@ export function FormulationSuggestions({ result }: Props) {
 
               <div className="flex flex-col gap-2 sm:flex-row sm:items-stretch">
                 <div className="flex-1 rounded-xl border border-brand-border bg-brand-darker/60 p-3">
-                  <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-brand-text-dim">
+                  <p className="mb-1 text-[0.6875rem] font-semibold uppercase tracking-wider text-brand-text-dim">
                     {t('results.formulation.before')}
                   </p>
-                  <p className="text-sm italic text-brand-text-dim line-through">{s.before}</p>
+                  <p dir="auto" className="text-sm italic text-brand-text-dim line-through">
+                    {s.before}
+                  </p>
                 </div>
                 <div className="hidden items-center text-brand-cyan sm:flex">
                   <ArrowRight size={16} className="rtl-flip" aria-hidden="true" />
                 </div>
                 <div className="flex-1 rounded-xl border border-brand-cyan/20 bg-brand-cyan/5 p-3">
-                  <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-brand-cyan">
+                  <p className="mb-1 text-[0.6875rem] font-semibold uppercase tracking-wider text-brand-cyan">
                     {t('results.formulation.after')}
                   </p>
-                  <p className="text-sm text-brand-text">{s.after}</p>
+                  <p dir="auto" className="text-sm text-brand-text">
+                    {s.after}
+                  </p>
                 </div>
               </div>
 
@@ -113,6 +121,7 @@ export function FormulationSuggestions({ result }: Props) {
               {t('results.formulation.revised')}
             </h3>
             <button
+              type="button"
               onClick={handleCopy}
               className="flex items-center gap-1.5 rounded-lg border border-brand-border bg-brand-darker px-3 py-1.5 text-xs text-brand-text-dim transition-colors hover:border-brand-cyan/30 hover:text-brand-cyan"
             >
@@ -129,11 +138,14 @@ export function FormulationSuggestions({ result }: Props) {
               )}
             </button>
           </div>
-          <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-brand-text">
+          <pre
+            dir="auto"
+            className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-brand-text"
+          >
             {result.revisedFullText}
           </pre>
         </div>
       )}
     </div>
   )
-}
+})

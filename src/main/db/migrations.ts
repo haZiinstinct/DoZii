@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, unlinkSync } from 'fs'
+import { copyFileSync, existsSync, renameSync, unlinkSync } from 'fs'
 
 /**
  * Minimales Migrationssystem auf Basis von PRAGMA user_version.
@@ -180,17 +180,14 @@ function getUserVersion(db: SqliteDb): number {
  * Chats im Nutzerverzeichnis, ohne dass das jemand sagt oder aufraeumt. Die
  * Sicherung soll ein gescheitertes Update auffangen, kein Archiv anlegen.
  */
-function backupBeforeMigration(db: SqliteDb, dbPath: string, targetVersion: number): void {
+function backupBeforeMigration(db: SqliteDb, dbPath: string, targetVersion: number): string {
   db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
   const target = `${dbPath}.bak`
-  if (existsSync(target)) {
-    try {
-      unlinkSync(target)
-    } catch {
-      // Laesst sie sich nicht loeschen, wird sie gleich ueberschrieben.
-    }
-  }
-  copyFileSync(dbPath, target)
+  const tmp = `${target}.tmp`
+  // Atomar ueber .tmp -> rename, damit bei voller Platte eine vorhandene
+  // Sicherung nicht vorher geloescht und zerstoert wird.
+  copyFileSync(dbPath, tmp)
+  renameSync(tmp, target)
   // Alte, versionierte Sicherungen frueherer DoZii-Staende aufraeumen.
   for (let version = 2; version <= targetVersion; version++) {
     const legacy = `${dbPath}.bak-v${version}`
@@ -201,35 +198,60 @@ function backupBeforeMigration(db: SqliteDb, dbPath: string, targetVersion: numb
       // Nicht kritisch - die Datei bleibt dann eben liegen.
     }
   }
+  return target
 }
 
 /**
  * Führt alle ausstehenden Migrationen aus. Wirft bei Fehlern - der Aufrufer
  * entscheidet, wie er den Nutzer informiert. Nach einem Fehler ist die DB
- * unverändert (Rollback pro Migration, Backup ab v2).
+ * unverändert (Rollback pro Migration, Backup bei Bestands-DBs).
  * dbPath: Pfad der DB-Datei für Backups; weglassen bei In-Memory-DBs (Tests).
  */
 export function runMigrations(db: SqliteDb, opts?: { dbPath?: string }): MigrationResult {
   const from = getUserVersion(db)
+  const latestVersion = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0
+  if (from > latestVersion) {
+    throw new Error(
+      `Datenbank-Version (${from}) ist neuer als diese DoZii-Version (unterstützt bis v${latestVersion}). Bitte DoZii aktualisieren.`
+    )
+  }
+
+  const pending = MIGRATIONS.filter((m) => m.version > from)
+  if (pending.length === 0) return { from, to: from }
+
+  // Hoechstens EIN Backup pro Migrationslauf, und nur bei bestehenden DBs
+  // (from > 0) - frische DBs brauchen keine leere Sicherung.
+  let backupPath: string | null = null
+  if (from > 0 && opts?.dbPath) {
+    backupPath = backupBeforeMigration(db, opts.dbPath, latestVersion)
+  }
+
   let current = from
-
-  for (const migration of MIGRATIONS) {
-    if (migration.version <= current) continue
-
-    if (migration.version > 1 && opts?.dbPath) {
-      backupBeforeMigration(db, opts.dbPath, migration.version)
-    }
-
+  for (const migration of pending) {
     db.exec('BEGIN')
     try {
       migration.up(db)
       db.exec(`PRAGMA user_version = ${migration.version}`)
       db.exec('COMMIT')
     } catch (err) {
-      db.exec('ROLLBACK')
+      try {
+        db.exec('ROLLBACK')
+      } catch {
+        // SQLite hat bei SQLITE_FULL/IOERR ggf. schon selbst zurueckgerollt.
+      }
       throw err
     }
     current = migration.version
+  }
+
+  // Alle Migrationen geglueckt -> unverschluesselte Sicherung wieder loeschen,
+  // damit spaeter geloeschte sensible Dokumente dort nicht liegen bleiben.
+  if (backupPath && existsSync(backupPath)) {
+    try {
+      unlinkSync(backupPath)
+    } catch {
+      /* nicht kritisch */
+    }
   }
 
   return { from, to: current }

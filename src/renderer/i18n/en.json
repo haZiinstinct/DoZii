@@ -388,6 +388,7 @@
       "regret": "Regret",
       "wishes": "Future wishes",
       "thanks": "Thanks",
+      "reason": "Reason for leaving",
       "missing": "Missing",
       "verdict": "Plain-text verdict",
       "gradeConflict": "Grade unclear",

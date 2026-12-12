@@ -119,7 +119,7 @@ function buildEventLines(event: IcsEvent, start: Date, dtStamp: string, index: n
     lines.push(
       'BEGIN:VALARM',
       'ACTION:DISPLAY',
-      `DESCRIPTION:${escapeIcsText(summary)}`,
+      `DESCRIPTION:${escapeIcsText(summary || 'Frist-Erinnerung')}`,
       // Relativ zum Beginn (RELATED=START ist der Default).
       `TRIGGER:-P${days}D`,
       'END:VALARM'
@@ -151,7 +151,7 @@ function normalizeAlarmDays(days: number[] | undefined): number[] {
  * weiterrechnen wuerde.
  */
 function parseIsoDate(dateIso: string): Date | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateIso.trim())
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateIso.trim())
   if (!match) return null
   const year = Number(match[1])
   const month = Number(match[2])

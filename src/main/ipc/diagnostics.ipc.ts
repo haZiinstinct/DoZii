@@ -23,30 +23,46 @@ export function registerDiagnosticsIpc(): void {
   })
 
   ipcMain.handle('diagnostics:copy', async (_event, report: unknown) => {
-    if (typeof report !== 'string' || report.length === 0) return false
+    if (typeof report !== 'string' || report.length === 0 || report.length > 200_000) return false
     clipboard.writeText(report)
     return true
   })
 
   ipcMain.handle('diagnostics:save', async (event, report: unknown) => {
-    if (typeof report !== 'string' || report.length === 0) return null
-    const win = BrowserWindow.fromWebContents(event.sender)
+    if (typeof report !== 'string' || report.length === 0 || report.length > 200_000) return null
+    const targetWin =
+      BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getAllWindows()[0]
+    if (!targetWin || targetWin.isDestroyed()) return null
     const stamp = new Date().toISOString().slice(0, 10)
-    const result = await dialog.showSaveDialog(win ?? BrowserWindow.getAllWindows()[0], {
+    const result = await dialog.showSaveDialog(targetWin, {
       defaultPath: `dozii-diagnose-${stamp}.txt`,
       filters: [{ name: 'Textdatei', extensions: ['txt'] }]
     })
     if (result.canceled || !result.filePath) return null
-    await writeFile(result.filePath, report, 'utf8')
-    logger.info(SOURCE, 'Diagnosebericht gespeichert')
-    return result.filePath
+    try {
+      await writeFile(result.filePath, report, 'utf8')
+      logger.info(SOURCE, 'Diagnosebericht gespeichert')
+      return result.filePath
+    } catch (err) {
+      logger.error(SOURCE, 'Diagnosebericht konnte nicht gespeichert werden', {
+        error: err instanceof Error ? err.message : String(err)
+      })
+      return null
+    }
   })
 
   ipcMain.handle('diagnostics:report', async (_event, report: unknown) => {
-    if (typeof report !== 'string' || report.length === 0) return false
-    // Erst hier verlaesst etwas den Rechner - und nur, weil der Nutzer
-    // geklickt hat, nachdem er den Bericht gelesen hat.
-    await shell.openExternal(githubIssueUrl(REPO_URL, report))
-    return true
+    if (typeof report !== 'string' || report.length === 0 || report.length > 200_000) return false
+    try {
+      // Erst hier verlaesst etwas den Rechner - und nur, weil der Nutzer
+      // geklickt hat, nachdem er den Bericht gelesen hat.
+      await shell.openExternal(githubIssueUrl(REPO_URL, report))
+      return true
+    } catch (err) {
+      logger.warn(SOURCE, 'GitHub-Issue konnte nicht geoeffnet werden', {
+        error: err instanceof Error ? err.message : String(err)
+      })
+      return false
+    }
   })
 }

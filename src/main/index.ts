@@ -1,5 +1,6 @@
 import { app, shell, BrowserWindow, session } from 'electron'
 import { join } from 'path'
+import { pathToFileURL } from 'url'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { registerWindowIpc } from './ipc/window.ipc'
 import { registerHardwareIpc } from './ipc/hardware.ipc'
@@ -102,7 +103,11 @@ function createWindow(): void {
     try {
       const url = new URL(details.url)
       if (url.protocol === 'http:' || url.protocol === 'https:') {
-        shell.openExternal(details.url)
+        void shell.openExternal(details.url).catch((err) => {
+          logger.warn('main', 'Externer Link konnte nicht geoeffnet werden', {
+            error: err instanceof Error ? err.message : String(err)
+          })
+        })
       } else {
         logger.warn('main', 'Link mit unerlaubtem Protokoll blockiert', {
           protocol: url.protocol
@@ -122,11 +127,17 @@ function createWindow(): void {
    * will-navigate nicht aus.
    */
   const devUrl = is.dev ? process.env['ELECTRON_RENDERER_URL'] : undefined
+  const ownFilePath = pathToFileURL(join(__dirname, '../renderer/index.html')).pathname
+  const normalizeFilePath = (p: string): string =>
+    process.platform === 'win32' ? p.toLowerCase() : p
   const isOwnPage = (target: string): boolean => {
     try {
       const url = new URL(target)
       if (devUrl) return url.origin === new URL(devUrl).origin
-      return url.protocol === 'file:' && url.pathname.endsWith('/renderer/index.html')
+      return (
+        url.protocol === 'file:' &&
+        normalizeFilePath(url.pathname) === normalizeFilePath(ownFilePath)
+      )
     } catch {
       return false
     }
@@ -220,11 +231,26 @@ function main(): void {
     })
   })
 
-  app.on('window-all-closed', () => {
+  let shuttingDown = false
+  app.on('before-quit', (event) => {
+    if (shuttingDown) return
+    shuttingDown = true
+    event.preventDefault()
     logger.info('main', 'App shutting down')
     abortAllStreams()
-    void shutdownOcr()
-    closeDb()
+    // OCR-Worker sauber beenden (mit kurzem Limit, damit Beenden nie haengt).
+    Promise.race([shutdownOcr(), new Promise<void>((r) => setTimeout(r, 2000))])
+      .catch(() => {
+        /* best effort beim Beenden */
+      })
+      .finally(() => {
+        closeDb()
+        app.exit(0)
+      })
+  })
+
+  app.on('window-all-closed', () => {
+    abortAllStreams()
     if (process.platform !== 'darwin') {
       app.quit()
     }

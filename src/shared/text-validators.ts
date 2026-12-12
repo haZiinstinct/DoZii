@@ -15,43 +15,64 @@ export interface PrintabilityRatios {
   controlRatio: number
 }
 
+/** Unicode-Druckbarkeit fuer alle Schriftsysteme (Latein, Kyrillisch, Arabisch, CJK, ...). */
+const UNICODE_PRINTABLE_RE = /^[\p{L}\p{N}\p{M}\p{P}\p{S}\p{Z}]$/u
+
+function isPrivateUseCodePoint(cp: number): boolean {
+  return (
+    (cp >= 0xe000 && cp <= 0xf8ff) ||
+    (cp >= 0xf0000 && cp <= 0xffffd) ||
+    (cp >= 0x100000 && cp <= 0x10fffd)
+  )
+}
+
 /**
  * Klassifiziert Zeichen und liefert die Anteile druckbarer bzw. Steuerzeichen.
- * Druckbar = ASCII 32-126, Whitespace (\n\r\t), Latin-1 (Umlaute/Akzente) und
- * gaengige Symbole (€, en/em-dash, smart quotes, …, °, §).
+ * Unterstuetzt alle Schriftsysteme (DE, EN, ES, FR, PT, RU, AR, JA, ZH, PL, TR, UK)
+ * und erkennt weiterhin Binaermuell, Steuerzeichen, Ersatzzeichen (U+FFFD) und
+ * kaputte PDF-Font-Encodings (Private Use Area).
  */
 export function computePrintability(text: string): PrintabilityRatios {
   if (text.length === 0) return { printableRatio: 0, controlRatio: 0 }
 
+  let total = 0
   let printable = 0
   let control = 0
-  for (let i = 0; i < text.length; i++) {
-    const code = text.charCodeAt(i)
-    if (code === 9 || code === 10 || code === 13) {
+
+  for (const ch of text) {
+    total++
+    const cp = ch.codePointAt(0) ?? 0
+
+    // Fast-Path fuer ASCII + haeufige Whitespace-Zeichen
+    if (cp === 9 || cp === 10 || cp === 13 || (cp >= 32 && cp <= 126)) {
       printable++
       continue
     }
-    if (code >= 32 && code <= 126) {
-      printable++
-      continue
-    }
-    if (
-      (code >= 160 && code <= 255) ||
-      code === 0x20ac ||
-      (code >= 0x2013 && code <= 0x2014) ||
-      (code >= 0x2018 && code <= 0x201f) ||
-      code === 0x2026
-    ) {
-      printable++
-      continue
-    }
-    if (code < 32) {
+    // Steuerzeichen: C0 (0..31 ausser \t\n\r), DEL (127), C1 (128..159)
+    if (cp < 32 || cp === 0x7f || (cp >= 0x80 && cp <= 0x9f)) {
       control++
+      continue
     }
-    // Sonstiges (CJK, sonstiges Unicode) zaehlt neutral.
+    // Ersatzzeichen (kaputte Dekodierung) & Private Use Area (kaputte PDF-Fonts) -> nicht druckbar
+    if (cp === 0xfffd || isPrivateUseCodePoint(cp)) {
+      continue
+    }
+    // Latin-1 druckbar (160..255) als Fast-Path ohne Regex
+    if (cp >= 0xa0 && cp <= 0xff) {
+      printable++
+      continue
+    }
+    // BiDi-/Format-Steuerzeichen in Arabisch/Hebraeisch/CJK (ZWNJ, ZWJ, LRM, RLM, BOM) zaehlen neutral/druckbar
+    if (cp === 0x200c || cp === 0x200d || cp === 0x200e || cp === 0x200f || cp === 0xfeff) {
+      printable++
+      continue
+    }
+    if (UNICODE_PRINTABLE_RE.test(ch)) {
+      printable++
+    }
   }
 
-  return { printableRatio: printable / text.length, controlRatio: control / text.length }
+  return { printableRatio: printable / total, controlRatio: control / total }
 }
 
 export interface PrintabilityCheck extends PrintabilityRatios {

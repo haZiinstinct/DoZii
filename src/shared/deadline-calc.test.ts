@@ -384,6 +384,24 @@ describe('computeDeadline - Bekanntgabefiktion (+4 Tage)', () => {
     })
     expect(result?.latestDueDateIso).toBeNull()
   })
+
+  it('verschiebt einen auf Samstag fallenden Bekanntgabetag (+4 Tage) auf den naechsten Werktag (§ 108 Abs. 3 AO)', () => {
+    // Di 03.03.2026 + 4 Tage = Sa 07.03.2026 -> Bekanntgabe Mo 09.03.2026 -> +1 Monat = Do 09.04.2026
+    const tuesdayBescheid = anchor({
+      kind: 'einspruch',
+      startDateIso: '2026-03-03',
+      startDateQuote: 'Steuerbescheid vom 03.03.2026',
+      periodValue: 1,
+      periodUnit: 'month'
+    })
+    const result = computeDeadline({ anchor: tuesdayBescheid, todayIso: '2026-04-05' })
+    expect(result?.dueDateIso).toBe('2026-04-07') // 03.04.2026 ist Karfreitag -> Di 07.04.2026
+    expect(result?.latestDueDateIso).toBe('2026-04-09')
+    // daysLeft bezieht sich auf effectiveDueIso (nach 07.04. auf latestDueDateIso)
+    const afterEarliest = computeDeadline({ anchor: tuesdayBescheid, todayIso: '2026-04-08' })
+    expect(afterEarliest?.daysLeft).toBe(1)
+    expect(afterEarliest?.urgency).toBe('critical')
+  })
 })
 
 describe('deadlineUrgency / effectiveDueIso', () => {

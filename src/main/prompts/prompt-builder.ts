@@ -66,6 +66,14 @@ export interface BuildPromptOptions {
   numCtx?: number
 }
 
+function fallbackTodayIso(): string {
+  const now = new Date()
+  const y = now.getFullYear()
+  const m = String(now.getMonth() + 1).padStart(2, '0')
+  const d = String(now.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
 function buildPair(
   mode: AnalysisMode,
   text: string,
@@ -92,7 +100,7 @@ function buildPair(
         language,
         priorAnalysis: options.priorAnalysis,
         userNotes: options.userNotes,
-        todayIso: options.todayIso ?? '1970-01-01'
+        todayIso: options.todayIso ?? fallbackTodayIso()
       })
     case 'freeform':
       return buildFreeformPrompt(text, language, options.userQuestion)
@@ -121,14 +129,23 @@ export function buildPrompt(
   const reserve = responseReserveTokens(mode)
   const totalTokens = estimateTokens(pair.system) + estimateTokens(pair.user) + reserve
   if (totalTokens > numCtx) {
-    // Untergrenze: ohne sie kann das Budget bei grossem Prompt-Geruest null
-    // oder negativ werden - das Modell bekaeme dann NUR die Anweisungen und
-    // gar kein Dokument und wuerde munter etwas erfinden. Lieber ein kurzer
-    // Ausschnitt plus der sichtbare Kuerzungs-Hinweis.
-    const rawBudget = numCtx - reserve - templateOverheadTokens(pair, text)
+    // Falls eine grosse Vor-Analyse (z.B. 20 KB Zeugnis-JSON) im Brief-Modus
+    // das Kontextfenster sprengt, erst die Vor-Analyse moderat deckeln, damit
+    // fuer das Originaldokument noch Platz bleibt.
+    let workingOptions = options
+    let rawBudget = numCtx - reserve - templateOverheadTokens(pair, text)
+    if (rawBudget < MIN_DOCUMENT_TOKENS && workingOptions.priorAnalysis) {
+      const maxPriorTokens = Math.max(400, Math.floor((numCtx - reserve) * 0.25))
+      const fittedPrior = fitTextToTokenBudget(workingOptions.priorAnalysis, maxPriorTokens)
+      if (fittedPrior.truncated) {
+        workingOptions = { ...workingOptions, priorAnalysis: fittedPrior.text }
+        pair = buildPair(mode, text, language, workingOptions)
+        rawBudget = numCtx - reserve - templateOverheadTokens(pair, text)
+      }
+    }
     const textBudget = Math.max(MIN_DOCUMENT_TOKENS, rawBudget)
     const fitted = fitTextToTokenBudget(text, textBudget)
-    pair = buildPair(mode, fitted.text, language, options)
+    pair = buildPair(mode, fitted.text, language, workingOptions)
     truncated = fitted.truncated
   }
 

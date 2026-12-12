@@ -66,7 +66,7 @@ export const api = {
   // Documents
   documents: {
     openDialog: (): Promise<string[]> => ipcRenderer.invoke('documents:openDialog'),
-    openDirectoryDialog: (): Promise<string[]> =>
+    openDirectoryDialog: (): Promise<string[] | null> =>
       ipcRenderer.invoke('documents:openDirectoryDialog'),
     import: (filePath: string): Promise<DoziiDocument> =>
       ipcRenderer.invoke('documents:import', filePath),
@@ -108,6 +108,7 @@ export const api = {
       ipcRenderer.invoke('analysis:run', docId, mode, userQuestion, extra, runId),
     abort: (runId?: string): Promise<void> => ipcRenderer.invoke('analysis:abort', runId),
     onChunk: subscribeRun<string>('analysis:chunk'),
+    onReset: subscribeRun<void>('analysis:reset'),
     onPhase: subscribeRun<AnalysisPhaseEvent>('analysis:phase'),
     onComplete: subscribeRun<AnalysisRunResult>('analysis:complete'),
     onError: subscribeRun<string>('analysis:error')
@@ -123,7 +124,8 @@ export const api = {
     clearHistory: (documentId: string): Promise<void> =>
       ipcRenderer.invoke('chat:clearHistory', documentId),
     onChunk: subscribeRun<string>('chat:chunk'),
-    onComplete: subscribeRun<ChatMessage>('chat:complete'),
+    onReset: subscribeRun<void>('chat:reset'),
+    onComplete: subscribeRun<ChatMessage | null>('chat:complete'),
     onError: subscribeRun<string>('chat:error')
   },
 

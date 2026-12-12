@@ -27,6 +27,7 @@ import type { AnalysisMode, Deadline, DoziiDocument, FirstImpression } from '@sh
 import { isLikelyGarbled } from '@shared/text-validators'
 import { DeadlineList } from '@/components/DeadlineList'
 import { useConfirmClick } from '@/hooks/useConfirmClick'
+import { useTodayIso } from '@/hooks/useTodayIso'
 
 /** Modi, die hier zur Auswahl stehen - 'letter' gehoert bewusst nicht dazu. */
 type PickableMode = (typeof ANALYSIS_MODES)[number]
@@ -43,14 +44,6 @@ const MODE_ICONS: Record<PickableMode, React.ReactNode> = {
 
 function isPickableMode(mode: AnalysisMode): mode is PickableMode {
   return (ANALYSIS_MODES as readonly AnalysisMode[]).includes(mode)
-}
-
-/** Heutiges Datum als 'YYYY-MM-DD' in lokaler Zeit - toISOString waere UTC. */
-function todayIsoLocal(): string {
-  const now = new Date()
-  const month = `${now.getMonth() + 1}`.padStart(2, '0')
-  const day = `${now.getDate()}`.padStart(2, '0')
-  return `${now.getFullYear()}-${month}-${day}`
 }
 
 export function DocumentViewPage() {
@@ -77,13 +70,25 @@ export function DocumentViewPage() {
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const deleteConfirm = useConfirmClick()
 
-  const todayIso = useMemo(() => todayIsoLocal(), [])
+  const todayIso = useTodayIso()
 
   useEffect(() => {
-    if (!id) return
+    if (!id) {
+      setDoc(null)
+      setLoading(false)
+      return
+    }
     let cancelled = false
-    // Ohne catch drehte der Spinner bei einem IPC-Fehler endlos - jetzt
-    // erscheint "Dokument nicht gefunden".
+    setLoading(true)
+    setDoc(null)
+    setDeadlines([])
+    setScanFailed(false)
+    setReImportError(null)
+    setDeleteError(null)
+    setFirstImpressionDismissed(false)
+    setGarbledDismissed(false)
+    setFirstImpression(null)
+
     window.api.documents
       .getById(id)
       .then((d) => {
@@ -95,19 +100,22 @@ export function DocumentViewPage() {
       .finally(() => {
         if (!cancelled) setLoading(false)
       })
-    setFirstImpressionDismissed(false)
-    setGarbledDismissed(false)
-    setFirstImpression(null)
+
+    // Live-Push abonnieren, falls der Hintergrund-Ersteindruck nach dem Oeffnen eintrifft.
+    const unsubscribeImpression = window.api.documents.onFirstImpression((fi) => {
+      if (!cancelled && fi.documentId === id) setFirstImpression(fi)
+    })
     window.api.documents
       .getFirstImpression(id)
       .then((fi) => {
-        if (!cancelled) setFirstImpression(fi)
+        if (!cancelled && fi) setFirstImpression(fi)
       })
       .catch(() => {
         /* Ersteindruck ist optional */
       })
     return () => {
       cancelled = true
+      unsubscribeImpression()
     }
   }, [id])
 
@@ -204,6 +212,8 @@ export function DocumentViewPage() {
       // Eine gescheiterte Suche darf NICHT als "keine Frist gefunden"
       // durchgehen - bei einer Frist ist das der teuerste Irrtum.
       setScanFailed(!result.ok)
+    } catch {
+      setScanFailed(true)
     } finally {
       setDeadlinesLoading(false)
     }
@@ -215,11 +225,15 @@ export function DocumentViewPage() {
     if (!id) return
     setIcsError(null)
     setIcsSavedPath(null)
-    const result = await window.api.deadlines.exportIcs(id)
-    if (result.ok) {
-      setIcsSavedPath(result.path ?? null)
-    } else if (!result.cancelled) {
-      setIcsError(result.error ?? '')
+    try {
+      const result = await window.api.deadlines.exportIcs(id)
+      if (result.ok) {
+        setIcsSavedPath(result.path ?? null)
+      } else if (!result.cancelled) {
+        setIcsError(result.error ?? '')
+      }
+    } catch (err) {
+      setIcsError(err instanceof Error ? err.message : String(err))
     }
   }, [id])
 
@@ -259,7 +273,7 @@ export function DocumentViewPage() {
       : `${(doc.fileSize / 1024).toFixed(0)} KB`
 
   return (
-    <div className="flex h-full flex-col gap-4 overflow-y-auto">
+    <div className="mx-auto flex max-w-4xl flex-col gap-4 pb-8">
       {/* Header */}
       <div className="flex items-center gap-3">
         <button
@@ -380,7 +394,7 @@ export function DocumentViewPage() {
                     <span className="text-xs font-semibold uppercase tracking-wider text-brand-cyan">
                       {t('document.firstImpression')}
                     </span>
-                    <span className="rounded-md border border-brand-border bg-brand-darker/60 px-1.5 py-0.5 text-[10px] uppercase text-brand-text-dim">
+                    <span className="rounded-md border border-brand-border bg-brand-darker/60 px-1.5 py-0.5 text-[0.6875rem] uppercase text-brand-text-dim">
                       {firstImpression.documentType}
                     </span>
                   </div>
@@ -452,7 +466,7 @@ export function DocumentViewPage() {
             {doc.detectedLanguage === 'de' ? t('document.german') : t('document.english')}
           </span>
         )}
-        {doc.wordCount && (
+        {doc.wordCount !== null && doc.wordCount > 0 && (
           <span className="inline-flex items-center gap-1.5 rounded-lg border border-brand-border bg-brand-card/50 px-3 py-1 text-xs text-brand-text-dim">
             <Hash size={12} aria-hidden="true" />
             {numberFormat.format(doc.wordCount)} {t('common.words')}
@@ -461,7 +475,7 @@ export function DocumentViewPage() {
         <span className="inline-flex items-center gap-1.5 rounded-lg border border-brand-border bg-brand-card/50 px-3 py-1 text-xs text-brand-text-dim">
           {fileSizeStr}
         </span>
-        {doc.pageCount && (
+        {doc.pageCount !== null && doc.pageCount > 0 && (
           <span className="inline-flex items-center gap-1.5 rounded-lg border border-brand-border bg-brand-card/50 px-3 py-1 text-xs text-brand-text-dim">
             {t('document.pages', { count: doc.pageCount })}
           </span>
@@ -502,7 +516,7 @@ export function DocumentViewPage() {
                         {t(`analysis.modes.${mode}`)}
                       </span>
                       {isRecommended && (
-                        <span className="rounded-md border border-brand-cyan/40 bg-brand-cyan/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-brand-cyan">
+                        <span className="rounded-md border border-brand-cyan/40 bg-brand-cyan/10 px-1.5 py-0.5 text-[0.6875rem] font-semibold uppercase tracking-wider text-brand-cyan">
                           {t('document.modeRecommended')}
                         </span>
                       )}
@@ -550,7 +564,10 @@ export function DocumentViewPage() {
         <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-brand-text-dim">
           {t('document.extractedText')}
         </p>
-        <pre className="whitespace-pre-wrap font-mono text-sm leading-relaxed text-brand-text">
+        <pre
+          dir="auto"
+          className="whitespace-pre-wrap font-mono text-sm leading-relaxed text-brand-text"
+        >
           {doc.extractedText || t('document.noText')}
         </pre>
       </div>

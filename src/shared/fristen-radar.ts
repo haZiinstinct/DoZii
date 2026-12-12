@@ -79,9 +79,14 @@ const DATE_RE = new RegExp(
   'giu'
 )
 
-/** "bis zum 30. April 2026", "spaetestens am 15.05.2026". */
+/**
+ * "bis zum 30. April 2026", "spaetestens am 15.05.2026".
+ * "zum"/"spaetestens" ist Pflicht - ein nacktes "bis" steht auch in
+ * Bewilligungszeitraeumen ("vom 01.01.2026 bis 30.06.2026") und darf nicht
+ * die Rechtsbehelfsfrist ueberschreiben.
+ */
 const EXPLICIT_RE = new RegExp(
-  `(?:bis${WS}(?:zum|spätestens|spaetestens)?|sp(?:ä|ae)testens${WS}(?:am|bis${WS}zum))${WSO}` +
+  `(?:bis${WS}(?:zum|sp(?:ä|ae)testens)|sp(?:ä|ae)testens(?:${WS}(?:am|bis${WS}zum))?)${WS}` +
     `(\\d{1,2}\\.${WSO}(?:${Object.keys(MONTHS_FULL).join('|')}|\\d{1,2}\\.)${WSO}\\d{4})`,
   'giu'
 )
@@ -151,7 +156,13 @@ const BIRTH_HINT = /(?:\bgeb\b\.?|geburt|geboren)[^\n]*$|\*[\s\u00a0]*$/iu
 /** Zeilenanfang vor dem Datum: nichts, "Ort," oder "Ort, den". */
 const DATE_LINE_PREFIX = /^[\s\u00a0]*(?:[\p{L} .()/-]{1,40},[\s\u00a0]*)?(?:den[\s\u00a0]+)?$/iu
 
-const DATE_LABEL = /datum[\s\u00a0]*:?[\s\u00a0]*$/iu
+/**
+ * Nur echte Schreibens-Datumslabels ("Datum:", "Bescheiddatum:", "Rechnungsdatum:",
+ * "Ausstellungsdatum:"). Verhindert Fehltreffer auf "Tatdatum:", "Antragsdatum:",
+ * "Vertragsdatum:" oder "Eingangsdatum:" im Briefkopf.
+ */
+const DATE_LABEL =
+  /(?:^|[\s\u00a0])(?:bescheid|rechnungs|ausstellungs|schreibens)?datum[\s\u00a0]*:?[\s\u00a0]*$/iu
 
 interface DatedReference {
   iso: string
@@ -189,10 +200,21 @@ function labelledDate(text: string, labels: string[]): DatedReference | null {
     for (;;) {
       const at = lower.indexOf(label, from)
       if (at === -1) break
-      const window = text.slice(at, at + label.length + 40)
+      // Wortgrenze vor dem Label pruefen (kein Teilwort wie "Erstzustellung").
+      const prevChar = at > 0 ? lower[at - 1] : ' '
+      if (/[\p{L}\d]/u.test(prevChar)) {
+        from = at + label.length
+        continue
+      }
+      // Nur bis Zeilenende (max. 40 Zeichen) suchen - sonst schnappt es ein
+      // unzusammenhaengendes Datum aus der naechsten Zeile.
+      const lineEnd = text.indexOf('\n', at)
+      const sliceEnd =
+        lineEnd === -1 ? at + label.length + 40 : Math.min(lineEnd, at + label.length + 40)
+      const window = text.slice(at, sliceEnd)
       const iso = parseGermanDate(window)
       if (iso) {
-        return { iso, quote: window.split('\n')[0].trim().replace(/\s+/g, ' '), exact: true }
+        return { iso, quote: window.trim().replace(/\s+/g, ' '), exact: true }
       }
       from = at + label.length
     }
@@ -211,7 +233,12 @@ function labelledDate(text: string, labels: string[]): DatedReference | null {
  * zu frueh lag. Sie sah voellig plausibel aus, und das macht sie gefaehrlich.
  */
 const UNRESOLVABLE_REFERENCE =
-  /nach\s+(?:Rechtskraft|Bestandskraft|Eintritt|Ablauf|Beendigung|Abschluss|Erlass|Wirksamwerden)/iu
+  /nach\s+(?:Rechtskraft|Bestandskraft|Eintritt|Ablauf|Beendigung|Abschluss|Erlass|Wirksamwerden|Übergabe|Uebergabe|Abnahme)/iu
+
+/** Export fuer parse-deadline-anchors, damit auch der LLM-Pfad Zukunfts-Anker abweist. */
+export function hasUnresolvableReference(text: string): boolean {
+  return UNRESOLVABLE_REFERENCE.test(text)
+}
 
 /** Das Bezugsdatum, das die Fristklausel meint. */
 function referenceDate(text: string, sentence: string, fallback: DatedReference | null) {
@@ -354,30 +381,33 @@ function findFixedDateAnchors(text: string): DeadlineAnchor[] {
  * selben Satz stehen.
  */
 const DISMISSAL_RE =
-  /k(?:ü|ue)ndigen\s+(?:wir|hiermit|Ihnen)\b|wird\s+(?:hiermit\s+)?(?:fristgerecht\s+|fristlos\s+|ordentlich\s+|au(?:ß|ss)erordentlich\s+)*gek(?:ü|ue)ndigt|sprechen\s+(?:wir\s+)?(?:hiermit\s+)?die\s+(?:\S+\s+){0,2}K(?:ü|ue)ndigung/iu
+  /k(?:ü|ue)ndigen\s+(?:wir|hiermit|Ihnen)\b|wird\s+hiermit\s+(?:fristgerecht\s+|fristlos\s+|ordentlich\s+|au(?:ß|ss)erordentlich\s+)*gek(?:ü|ue)ndigt|sprechen\s+(?:wir\s+)?(?:hiermit\s+)?die\s+(?:\S+\s+){0,2}K(?:ü|ue)ndigung/giu
 const EMPLOYMENT_RE =
   /Arbeitsverh(?:ä|ae)ltnis|Arbeitsvertrag|Besch(?:ä|ae)ftigungsverh(?:ä|ae)ltnis/iu
 
 function findDismissalAnchor(text: string, docDate: DatedReference | null): DeadlineAnchor | null {
-  if (!docDate) return null
-  DISMISSAL_RE.lastIndex = 0
-  const m = DISMISSAL_RE.exec(text)
-  if (!m) return null
-  const sentence = sentenceAround(text, m.index, m[0].length)
-  if (!EMPLOYMENT_RE.test(sentence)) return null
   const reference = referenceDate(text, 'nach Zugang', docDate)
-  return {
-    kind: 'klage',
-    label: 'Kündigungsschutzklage',
-    startDateIso: reference?.iso ?? null,
-    startDateQuote: reference?.quote ?? null,
-    periodText: null,
-    // Bewusst leer: die Dauer steht nicht im Schreiben, der Regelkatalog
-    // liefert sie samt Fundstelle und Hinweis.
-    periodValue: null,
-    periodUnit: null,
-    explicitDueDateIso: null,
-    quote: sentence,
-    confidence: 'medium'
+  if (!reference) return null
+  DISMISSAL_RE.lastIndex = 0
+  for (const m of text.matchAll(DISMISSAL_RE)) {
+    const sentence = sentenceAround(text, m.index ?? 0, m[0].length)
+    if (!EMPLOYMENT_RE.test(sentence)) continue
+    // Konditionale Vertragsklauseln ("Falls/Wenn/Soweit gekuendigt wird") sind keine Kuendigung.
+    if (/^(?:falls|wenn|sofern|soweit|im\s+falle)\b/iu.test(sentence.trim())) continue
+    return {
+      kind: 'klage',
+      label: 'Kündigungsschutzklage',
+      startDateIso: reference.iso,
+      startDateQuote: reference.quote,
+      periodText: null,
+      // Bewusst leer: die Dauer steht nicht im Schreiben, der Regelkatalog
+      // liefert sie samt Fundstelle und Hinweis.
+      periodValue: null,
+      periodUnit: null,
+      explicitDueDateIso: null,
+      quote: sentence,
+      confidence: reference.exact ? 'high' : 'medium'
+    }
   }
+  return null
 }

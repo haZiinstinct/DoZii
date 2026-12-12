@@ -44,17 +44,19 @@ const ABBREVIATIONS = [
 function isSentenceEnd(text: string, pos: number): boolean {
   const char = text[pos]
   if (char === '\n') {
-    // Nur eine LEERZEILE trennt. Aus einem PDF kommt der Text mit Umbruch
-    // mitten im Satz - wer daran trennt, schneidet jeden zweiten Beleg ab.
-    return /^\n[ \t\u00a0]*\n/.test(text.slice(pos, pos + 32))
+    // Nur eine LEERZEILE trennt (inkl. CRLF). Aus einem PDF kommt der Text mit
+    // Umbruch mitten im Satz - wer daran trennt, schneidet jeden zweiten Beleg ab.
+    return /^\n[ \t\u00a0]*\r?\n/.test(text.slice(pos, pos + 32))
   }
   if (char !== '.' && char !== '!' && char !== '?') return false
 
   if (char === '.') {
     // "30.03.2026" - eine Ziffer davor und danach.
     if (/\d/.test(text[pos - 1] ?? '') && /\d/.test(text[pos + 1] ?? '')) return false
-    // "am 30. Maerz" - Ziffer davor, Zwischenraum, dann weiter im Satz.
-    if (/\d/.test(text[pos - 1] ?? '')) return false
+    // Ordnungszahlen "am 30. Maerz", "1. Mai", "2. Abschnitt" - 1-2 Ziffern vor dem
+    // Punkt (nicht 4-stellige Jahreszahlen/Daten wie "am 15.03.2026. Gegen ...").
+    const beforeSnippet = text.slice(Math.max(0, pos - 4), pos)
+    if (/(?:^|[^\d.])\d{1,2}$/.test(beforeSnippet)) return false
     // "Abs. 1", "Nr. 9", "z. B."
     const word = /([A-Za-zÄÖÜäöüß]+)$/.exec(text.slice(Math.max(0, pos - 12), pos))?.[1]
     if (word && ABBREVIATIONS.includes(word.toLowerCase())) return false

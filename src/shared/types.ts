@@ -76,10 +76,10 @@ export interface AnalysisExtra {
 // ============================================================================
 
 export type HardwareProfile = 'minimal' | 'light' | 'medium' | 'strong' | 'power'
-export type GpuVendor = 'nvidia' | 'amd' | 'intel' | 'unknown'
+export type GpuVendor = 'nvidia' | 'amd' | 'apple' | 'intel' | 'unknown'
 
 /** Womit die Grafikkarte gefunden wurde - wichtigstes Feld im Diagnosebericht. */
-export type GpuProbe = 'nvidia-smi' | 'rocm-smi' | 'windows-registry'
+export type GpuProbe = 'nvidia-smi' | 'rocm-smi' | 'windows-registry' | 'apple-silicon'
 
 export interface GpuInfo {
   name: string

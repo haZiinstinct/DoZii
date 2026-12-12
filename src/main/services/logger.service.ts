@@ -19,6 +19,23 @@ const MAX_LOG_FILES = 14 // Keep last 14 days
 const MAX_LOG_FILE_BYTES = 5 * 1024 * 1024
 const MAX_PARTS_PER_DAY = 2
 const SIZE_CHECK_INTERVAL = 200
+const MAX_PREINIT_BUFFER = 500
+
+function safeStringify(payload: Record<string, unknown>): string {
+  try {
+    return JSON.stringify(payload, (_key, value: unknown) =>
+      typeof value === 'bigint' ? value.toString() : value
+    )
+  } catch {
+    return JSON.stringify({
+      ts: payload.ts,
+      lvl: payload.lvl,
+      src: payload.src,
+      msg: payload.msg,
+      meta: '[unserializable]'
+    })
+  }
+}
 const LEVEL_COLORS: Record<LogLevel, string> = {
   debug: '\x1b[90m', // gray
   info: '\x1b[36m', // cyan
@@ -113,7 +130,12 @@ class Logger {
     try {
       if (++this.writesSinceSizeCheck >= SIZE_CHECK_INTERVAL) {
         this.writesSinceSizeCheck = 0
-        const size = statSync(this.currentFile).size
+        let size = 0
+        try {
+          size = statSync(this.currentFile).size
+        } catch {
+          // Datei existiert evtl. noch nicht -> Groesse 0 annehmen und normal schreiben.
+        }
         if (size > MAX_LOG_FILE_BYTES) {
           const next = this.currentPart + 1
           const full = next >= MAX_PARTS_PER_DAY
@@ -136,7 +158,7 @@ class Logger {
           this.rotateFile(day, next)
         }
       }
-      const line = JSON.stringify({
+      const line = safeStringify({
         ts: entry.timestamp,
         lvl: entry.level,
         src: entry.source,
@@ -159,7 +181,10 @@ class Logger {
     }
 
     if (!this.initialized) {
-      // Buffer until app is ready
+      // Buffer until app is ready (gedeckelt, um unendliches Wachstum bei Init-Fehler zu verhindern)
+      if (this.buffer.length >= MAX_PREINIT_BUFFER) {
+        this.buffer.shift()
+      }
       this.buffer.push(entry)
       if (app.isReady()) {
         this.init()

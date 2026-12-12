@@ -68,12 +68,12 @@ const RULES: readonly Rule[] = [
     severity: 'red',
     law: '§ 551 Abs. 1 BGB',
     pattern: new RegExp(
-      `${AMOUNT}${WS}(?:Netto)?(?:kalt|monats)?mieten`.replace('mieten', 'mieten?'),
+      `(?<![\\d§])${AMOUNT}(?:\\s*\\(\\d+\\))?${WS}(?:(?:Netto|Brutto)?(?:kalt|warm|monats)mieten?)`,
       'giu'
     ),
     accept: (m, text) => {
       const amount = parseAmount(m[1])
-      if (amount === undefined || amount <= 3) return false
+      if (amount === undefined || amount <= 3 || amount > 100) return false
       // Nur im Umfeld einer Sicherheitsleistung - "vier Monatsmieten Rueckstand"
       // ist etwas anderes als eine zu hohe Kaution.
       return nearAny(text, m.index ?? 0, ['kaution', 'sicherheitsleistung', 'mietsicherheit'])
@@ -88,14 +88,25 @@ const RULES: readonly Rule[] = [
       `(?:vollst(?:ä|ae)ndig${WS}renoviert|Endrenovierung|besenrein${WS}und${WS}renoviert)`,
       'giu'
     ),
-    accept: (m, text) =>
-      nearAny(text, m.index ?? 0, [
-        'auszug',
-        'rückgabe',
-        'rueckgabe',
-        'beendigung',
-        'ende des mietverhältnisses'
-      ])
+    accept: (m, text) => {
+      const idx = m.index ?? 0
+      if (
+        !nearAny(text, idx, [
+          'auszug',
+          'rückgabe',
+          'rueckgabe',
+          'beendigung',
+          'ende des mietverhältnisses'
+        ])
+      ) {
+        return false
+      }
+      const sentence = sentenceAround(text, idx, m[0].length)
+      // Negierte Klauseln ("Eine Endrenovierung ist nicht geschuldet") sind wirksam.
+      return !/(?:nicht|keine[nr]?)\s+(?:geschuldet|erforderlich|verpflichtet|notwendig|pflicht)/iu.test(
+        sentence
+      )
+    }
   },
   {
     // § 74 Abs. 2 HGB: Wettbewerbsverbot ohne Karenzentschaedigung ist nichtig.
@@ -115,7 +126,13 @@ const RULES: readonly Rule[] = [
     pattern: new RegExp(
       `(?:s(?:ä|ae)mtliche|alle)${WS}(?:geleisteten${WS})?(?:(?:Ü|Ue|ü|ue)berstunden|Mehrarbeit)[^.]{0,120}?abgegolten`,
       'giu'
-    )
+    ),
+    accept: (m, text) => {
+      const sentence = sentenceAround(text, m.index ?? 0, m[0].length)
+      // Eine konkret gedeckelte Klausel ("bis zu 10 Stunden pro Monat") kann
+      // nach BAG-Rechtsprechung zulaessig sein -> kein automatischer Rot-Alarm.
+      return !/(?:bis\s+zu|maximal|h(?:ö|oe)chstens)\s+\d+/iu.test(sentence)
+    }
   },
   {
     // § 309 Nr. 9 BGB: stillschweigende Verlaengerung hoechstens um ein Jahr,
@@ -125,7 +142,7 @@ const RULES: readonly Rule[] = [
     severity: 'red',
     law: '§ 309 Nr. 9 BGB',
     pattern: new RegExp(
-      `verl(?:ä|ae)ngert${WS}sich[^.]{0,80}?um${WS}(?:weitere${WS})?${AMOUNT}${WS}(?:Monate|Jahre?)`,
+      `verl(?:ä|ae)ngert${WS}sich[^.]{0,80}?um${WS}(?:jeweils${WS})?(?:weitere[ns]?${WS})?${AMOUNT}${WS}(?:weitere[ns]?${WS})?(?:Monat(?:e|en)?|Jahre?)`,
       'giu'
     ),
     accept: (m) => {
@@ -135,7 +152,7 @@ const RULES: readonly Rule[] = [
       // unbestimmte Zeit verlaengern, kuendbar mit Monatsfrist. Eine
       // Verlaengerung um ein volles Jahr ist damit nicht mehr zulaessig -
       // zwoelf Monate sind der Fall, nicht die Grenze.
-      const isMonths = /Monate/i.test(m[0])
+      const isMonths = /Monat/i.test(m[0])
       return isMonths ? amount >= 12 : amount >= 1
     }
   },
@@ -152,14 +169,24 @@ const RULES: readonly Rule[] = [
   },
   {
     // § 309 Nr. 7 BGB: Haftung fuer Vorsatz und grobe Fahrlaessigkeit laesst
-    // sich in AGB nicht ausschliessen.
+    // sich in AGB nicht ausschliessen. WICHTIG: Zulaessige Rueckausnahmen
+    // ("ausgeschlossen, ausser bei Vorsatz oder grober Fahrlaessigkeit" /
+    // "gilt nicht bei Vorsatz") duerfen KEINEN Fehlalarm ausloesen.
     id: 'haftungGrobeFahrlaessigkeit',
     severity: 'red',
     law: '§ 309 Nr. 7 BGB',
     pattern: new RegExp(
-      `Haftung[^.]{0,160}?ausgeschlossen[^.]{0,160}?(?:grobe(?:r|n)?${WS}Fahrl(?:ä|ae)ssigkeit|Vorsatz)`,
+      `Haftung[^.]{0,160}?(?:ausgeschlossen[^.]{0,160}?(?:grobe(?:r|n)?${WS}Fahrl(?:ä|ae)ssigkeit|Vorsatz)|(?:f(?:ü|ue)r|bei|auch${WS}bei|einschlie(?:ß|ss)lich)[^.]{0,120}?(?:grobe(?:r|n)?${WS}Fahrl(?:ä|ae)ssigkeit|Vorsatz)[^.]{0,120}?ausgeschlossen)`,
       'giu'
-    )
+    ),
+    accept: (m, text) => {
+      const sentence = sentenceAround(text, m.index ?? 0, m[0].length)
+      // Rueckausnahme vor Vorsatz/grober Fahrlaessigkeit = gesetzlich vorgeschriebene
+      // und wirksame Klausel, kein Verbot!
+      const carveOut =
+        /(?:au(?:ß|ss)er|ausgenommen|es\s+sei\s+denn|nicht\s+jedoch|gilt\s+nicht|unber(?:ü|ue)hrt|bleibt\s+unber(?:ü|ue)hrt|soweit\s+nicht|ausdr(?:ü|ue)cklich\s+nicht)[^.]{0,120}?(?:grobe(?:r|n)?\s+Fahrl(?:ä|ae)ssigkeit|Vorsatz)/iu
+      return !carveOut.test(sentence)
+    }
   },
   {
     // Einseitige Preisaenderung ohne Anlass und ohne Kuendigungsrecht.

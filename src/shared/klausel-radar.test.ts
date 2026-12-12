@@ -178,3 +178,48 @@ describe('gegen die Eval-Fixtures', () => {
     expect(hit / total, `nicht abgedeckt: ${misses.join(' | ')}`).toBeGreaterThanOrEqual(0.6)
   })
 })
+
+describe('klausel-radar - Audit-Regressionen', () => {
+  it('flaggt gesetzlichen Haftungsausschluss MIT Vorbehalt fuer Vorsatz/grobe Fahrlaessigkeit NICHT', () => {
+    const lawful =
+      'Die Haftung ist ausgeschlossen, außer bei Vorsatz oder grober Fahrlässigkeit sowie bei Verletzung von Leben, Körper und Gesundheit.'
+    expect(scanKlauseln(lawful).some((f) => f.id === 'haftungGrobeFahrlaessigkeit')).toBe(false)
+  })
+
+  it('flaggt unzulaessigen Haftungsausschluss auch in umgekehrter Wortstellung', () => {
+    const unlawful =
+      'Die Haftung für Vorsatz und grobe Fahrlässigkeit ist vollständig ausgeschlossen.'
+    expect(scanKlauseln(unlawful).some((f) => f.id === 'haftungGrobeFahrlaessigkeit')).toBe(true)
+  })
+
+  it('erkennt Verlaengerung "um ein weiteres Jahr" und "um jeweils zwölf Monate"', () => {
+    expect(
+      scanKlauseln(
+        'Der Vertrag verlängert sich automatisch um ein weiteres Jahr, wenn er nicht gekündigt wird.'
+      ).some((f) => f.id === 'verlaengerungZuLang')
+    ).toBe(true)
+    expect(
+      scanKlauseln(
+        'Ohne Kündigung verlängert sich das Abo stillschweigend um jeweils zwölf Monate.'
+      ).some((f) => f.id === 'verlaengerungZuLang')
+    ).toBe(true)
+  })
+
+  it('verwechselt Jahreszahl vor Miete nicht mit zu hoher Kaution und ignoriert Verneinungen', () => {
+    expect(
+      scanKlauseln('Ab 2025 beträgt die Miete 900 EUR. Eine Kaution wird nicht erhoben.').some(
+        (f) => f.id === 'kautionZuHoch'
+      )
+    ).toBe(false)
+    expect(
+      scanKlauseln('Eine Endrenovierung bei Auszug ist nicht geschuldet.').some(
+        (f) => f.id === 'endrenovierung'
+      )
+    ).toBe(false)
+    expect(
+      scanKlauseln('Bis zu 10 Überstunden pro Monat sind mit dem Gehalt pauschal abgegolten.').some(
+        (f) => f.id === 'ueberstundenPauschal'
+      )
+    ).toBe(false)
+  })
+})

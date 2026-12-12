@@ -1,14 +1,13 @@
 import { useEffect, useState } from 'react'
-import { Outlet } from 'react-router-dom'
+import { Outlet, useLocation } from 'react-router-dom'
 import { CustomTitlebar } from './CustomTitlebar'
 import { Sidebar } from './Sidebar'
 import { CommandPalette } from '../CommandPalette'
 import { UpdateToast } from '../UpdateToast'
-import { useTheme } from '@/hooks/useTheme'
+import { ErrorBoundary } from '../ErrorBoundary'
 
 export function MainLayout() {
-  // Mounting the theme hook here applies it globally
-  useTheme()
+  const location = useLocation()
   const [paletteOpen, setPaletteOpen] = useState(false)
 
   // Global keyboard shortcuts
@@ -30,8 +29,10 @@ export function MainLayout() {
       <CustomTitlebar />
       <div className="flex flex-1 overflow-hidden">
         <Sidebar />
-        <main className="flex-1 overflow-y-auto p-8">
-          <Outlet />
+        <main className="flex-1 overflow-y-auto p-6 sm:p-8">
+          <ErrorBoundary resetKey={`${location.pathname}${location.search}`}>
+            <Outlet />
+          </ErrorBoundary>
         </main>
       </div>
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />

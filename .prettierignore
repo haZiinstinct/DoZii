@@ -2,5 +2,6 @@ out/
 dist/
 node_modules/
 resources/
+.claude/
 package-lock.json
 *.md

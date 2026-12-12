@@ -26,6 +26,10 @@ i18n.use(initReactI18next).init({
     en: { translation: en }
   },
   lng: 'de',
+  // Doppelpunkte gehoeren in DoZii zu Modell-Tags wie "models.strengths.qwen3:4b" -
+  // ohne nsSeparator: false interpretiert i18next den Teil vor ":" als Namespace
+  // und liefert fuer alle Modell-Staerken den leeren/rohen Key zurueck.
+  nsSeparator: false,
   // Fehlt ein Key in einer Sprache, faellt er auf Englisch zurueck (statt den
   // rohen Key anzuzeigen). de bleibt zweite Stufe fuer DE-spezifische Begriffe.
   fallbackLng: ['en', 'de'],

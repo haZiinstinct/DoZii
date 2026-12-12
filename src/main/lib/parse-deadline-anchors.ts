@@ -20,7 +20,9 @@ import {
   type DeadlinePeriodUnit
 } from '@shared/types'
 import { isPlausiblePeriod } from '@shared/deadline-calc'
-import { extractJsonObject } from './extract-json'
+import { hasUnresolvableReference } from '@shared/fristen-radar'
+import { stripThinking } from '@shared/strip-thinking'
+import { findJson } from '@shared/json-blocks'
 import { MONTHS_LENIENT } from '@shared/german-months'
 
 /** Fallback, wenn das Modell kein Label liefert - die Fristenliste braucht eine Zeile. */
@@ -30,10 +32,13 @@ const FALLBACK_LABELS: Record<DeadlineKind, string> = {
   klage: 'Klagefrist',
   zahlung: 'Zahlungsfrist',
   widerruf: 'Widerrufsfrist',
-  kuendigung: 'Kuendigungsfrist',
+  kuendigung: 'Kündigungsfrist',
   mitwirkung: 'Mitwirkungsfrist',
   sonstige: 'Frist'
 }
+
+/** Minimale sinnvolle Zitatlaenge, damit z.B. "1" oder "ab" nicht als Beleg durchgeht. */
+const MIN_QUOTE_CHARS = 6
 
 /** Plausibler Jahresbereich fuer Datumsangaben in Behoerdenpost und Vertraegen. */
 const MIN_YEAR = 1990
@@ -68,6 +73,18 @@ function normalizeForMatch(value: string): string {
  * erfundene Frist mit Countdown in der Oberflaeche steht. Eine erfundene Frist
  * ist der schlimmste Fehler, den diese App machen kann.
  */
+/** Prueft, ob ein ISO-Datum irgendwo im Text (als ISO, DD.MM.YYYY, DD.MM.YY oder Monatsname) vorkommt. */
+function textMentionsDate(text: string, targetIso: string): boolean {
+  if (text.includes(targetIso)) return true
+  const dateCandidates = text.matchAll(
+    /\b\d{4}-\d{1,2}-\d{1,2}\b|\b\d{1,2}[./]\d{1,2}[./]\d{2,4}\b|\b\d{1,2}\.?\s*\p{L}+\.?\s*\d{4}\b/giu
+  )
+  for (const m of dateCandidates) {
+    if (normalizeGermanDate(m[0]) === targetIso) return true
+  }
+  return false
+}
+
 export function parseDeadlineAnchors(
   raw: string,
   documentText?: string,
@@ -79,10 +96,14 @@ export function parseDeadlineAnchors(
   onUnverified?: (count: number) => void
 ): DeadlineAnchor[] {
   if (!raw) return []
+  const cleanedRaw = stripThinking(raw)
   const haystack = documentText ? normalizeForMatch(documentText) : null
 
-  const parsed = extractJsonObject(raw)
-  if (!parsed || !Array.isArray(parsed.anchors)) return []
+  const parsed = findJson<{ anchors: unknown[] }>(
+    cleanedRaw,
+    (v): v is { anchors: unknown[] } => isRecord(v) && Array.isArray(v.anchors)
+  )
+  if (!parsed) return []
 
   const entries: unknown[] = parsed.anchors
   const anchors: DeadlineAnchor[] = []
@@ -90,8 +111,31 @@ export function parseDeadlineAnchors(
   for (const entry of entries) {
     const anchor = toAnchor(entry)
     if (!anchor) continue
+    // Mindestlaenge fuer ein aussagekraeftiges Belegzitat.
+    const normQuote = normalizeForMatch(anchor.quote)
+    if (normQuote.length < MIN_QUOTE_CHARS || !/[a-z0-9]/.test(normQuote)) {
+      unverified++
+      continue
+    }
     // Belegpflicht: das Zitat muss so im Dokument stehen.
-    if (haystack !== null && !haystack.includes(normalizeForMatch(anchor.quote))) {
+    if (haystack !== null && !haystack.includes(normQuote)) {
+      unverified++
+      continue
+    }
+    // Falls das Modell trotz "NICHT RECHNEN" ein explicitDueDateIso erfunden hat,
+    // das gar nicht im Zitat/Dokument steht, auf null zuruecksetzen, damit die
+    // deterministische Fristberechnung (inkl. Bekanntgabefiktion) greift.
+    if (
+      anchor.explicitDueDateIso &&
+      documentText &&
+      !textMentionsDate(anchor.quote, anchor.explicitDueDateIso) &&
+      !textMentionsDate(documentText, anchor.explicitDueDateIso)
+    ) {
+      anchor.explicitDueDateIso = null
+    }
+    // Zukunfts-Bezugspunkte ("nach Rechtskraft/Bestandskraft") ohne explizites
+    // Enddatum duerfen nicht ab Bescheiddatum gerechnet werden.
+    if (!anchor.explicitDueDateIso && hasUnresolvableReference(anchor.quote)) {
       unverified++
       continue
     }

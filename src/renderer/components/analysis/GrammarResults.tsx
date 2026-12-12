@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import { AlertOctagon, AlertTriangle, Info, CheckCircle2, BookOpen } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { GrammarResult, Severity } from '@/lib/parse-analysis'
@@ -30,13 +31,14 @@ const severityConfig: Record<
   }
 }
 
-export function GrammarResults({ result }: Props) {
+export const GrammarResults = memo(function GrammarResults({ result }: Props) {
   const { t } = useTranslation()
   const { overall, errors } = result
   // Use the actual verified error count (after evidence validation),
-  // not the model's self-reported count which may include halluzinated findings.
+  // not the model's self-reported count which may include hallucinated findings.
   const verifiedCount = errors.length
-  const filteredHallucinations = Math.max(0, overall.errorCount - verifiedCount)
+  const filteredHallucinations =
+    result.filteredCount ?? Math.max(0, overall.errorCount - verifiedCount)
 
   return (
     <div className="space-y-6">
@@ -97,18 +99,24 @@ export function GrammarResults({ result }: Props) {
 
                 <div className="mb-3 grid gap-2 sm:grid-cols-2">
                   <div>
-                    <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-brand-text-dim">
+                    <p className="mb-1 text-[0.6875rem] font-semibold uppercase tracking-wider text-brand-text-dim">
                       {t('results.grammar.original')}
                     </p>
-                    <code className="block rounded-lg border border-brand-red/20 bg-brand-darker px-3 py-2 font-mono text-xs text-brand-red">
+                    <code
+                      dir="auto"
+                      className="block rounded-lg border border-brand-red/20 bg-brand-darker px-3 py-2 font-mono text-xs text-brand-red"
+                    >
                       {err.original}
                     </code>
                   </div>
                   <div>
-                    <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-brand-text-dim">
+                    <p className="mb-1 text-[0.6875rem] font-semibold uppercase tracking-wider text-brand-text-dim">
                       {t('results.grammar.correction')}
                     </p>
-                    <code className="block rounded-lg border border-brand-green/20 bg-brand-darker px-3 py-2 font-mono text-xs text-brand-green">
+                    <code
+                      dir="auto"
+                      className="block rounded-lg border border-brand-green/20 bg-brand-darker px-3 py-2 font-mono text-xs text-brand-green"
+                    >
                       {err.correction}
                     </code>
                   </div>
@@ -116,10 +124,12 @@ export function GrammarResults({ result }: Props) {
 
                 {err.context && (
                   <div className="mb-2 rounded-lg border-s-2 border-brand-cyan/40 bg-brand-darker/60 px-3 py-2">
-                    <p className="text-[10px] font-semibold uppercase tracking-wider text-brand-text-dim">
+                    <p className="text-[0.6875rem] font-semibold uppercase tracking-wider text-brand-text-dim">
                       {t('results.grammar.context')}
                     </p>
-                    <p className="text-xs italic text-brand-text-dim">{err.context}</p>
+                    <p dir="auto" className="text-xs italic text-brand-text-dim">
+                      {err.context}
+                    </p>
                   </div>
                 )}
 
@@ -136,4 +146,4 @@ export function GrammarResults({ result }: Props) {
       )}
     </div>
   )
-}
+})

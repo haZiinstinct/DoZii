@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto'
 import { asc, eq } from 'drizzle-orm'
 import { getDb, schema } from '../db'
 import { getDocumentById } from './document-store.service'
-import { chatOnce } from './ollama-client.service'
+import { chatOnce, getPreferredBackgroundNumCtx } from './ollama-client.service'
 import { buildDeadlineExtractPrompt } from '../prompts/deadline-extract.prompt'
 import { parseDeadlineAnchors } from '../lib/parse-deadline-anchors'
 import { computeDeadline } from '@shared/deadline-calc'
@@ -89,28 +89,30 @@ export function getUpcomingDeadlines(): DeadlineWithDocument[] {
 
 function persist(documentId: string, deadlines: Deadline[]): void {
   const db = getDb()
-  // Ein Scan ersetzt das vorherige Ergebnis komplett - sonst sammeln sich bei
-  // jedem erneuten Durchlauf Dubletten an.
-  db.delete(schema.deadlines).where(eq(schema.deadlines.documentId, documentId)).run()
-  for (const d of deadlines) {
-    db.insert(schema.deadlines)
-      .values({
-        id: d.id,
-        documentId: d.documentId,
-        kind: d.kind,
-        label: d.label,
-        dueDate: d.dueDateIso,
-        latestDueDate: d.latestDueDateIso,
-        startDate: d.startDateIso,
-        periodText: d.periodText,
-        quote: d.quote,
-        confidence: d.confidence,
-        source: d.source,
-        note: d.note,
-        createdAt: d.createdAt
-      })
-      .run()
-  }
+  // Atomar in einer Transaktion: ein Fehler beim Einfuegen darf niemals die
+  // zuvor geloeschten Fristen im leeren Zustand hinterlassen.
+  db.transaction((tx) => {
+    tx.delete(schema.deadlines).where(eq(schema.deadlines.documentId, documentId)).run()
+    for (const d of deadlines) {
+      tx.insert(schema.deadlines)
+        .values({
+          id: d.id,
+          documentId: d.documentId,
+          kind: d.kind,
+          label: d.label,
+          dueDate: d.dueDateIso,
+          latestDueDate: d.latestDueDateIso,
+          startDate: d.startDateIso,
+          periodText: d.periodText,
+          quote: d.quote,
+          confidence: d.confidence,
+          source: d.source,
+          note: d.note,
+          createdAt: d.createdAt
+        })
+        .run()
+    }
+  })
 }
 
 /**
@@ -183,7 +185,8 @@ export async function scanDeadlines(
       system,
       prompt: user,
       temperature: 0.1,
-      numCtx: DEFAULT_NUM_CTX
+      numCtx: getPreferredBackgroundNumCtx(modelName, DEFAULT_NUM_CTX),
+      background: true
     })
 
     const modelAnchors = parseDeadlineAnchors(raw, doc.extractedText, (unverified) => {

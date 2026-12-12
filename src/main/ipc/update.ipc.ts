@@ -2,11 +2,11 @@ import { app, ipcMain } from 'electron'
 import {
   checkForUpdates,
   downloadUpdate,
+  friendlyUpdateError,
   getUpdateStatus,
   installUpdate
 } from '../services/updater.service'
 import { logger } from '../services/logger.service'
-import { friendlyError } from './_error-mapping'
 
 export function registerUpdateIpc(): void {
   ipcMain.handle('update:getState', () => {
@@ -25,7 +25,7 @@ export function registerUpdateIpc(): void {
     } catch (err) {
       const raw = err instanceof Error ? err.message : String(err)
       logger.error('update.ipc', 'Update-Download fehlgeschlagen', { error: raw })
-      return { ok: false, error: friendlyError(raw) }
+      return { ok: false, error: friendlyUpdateError(raw) }
     }
   })
 

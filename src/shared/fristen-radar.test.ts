@@ -306,4 +306,18 @@ describe('feste Termine ohne Fristdauer', () => {
     const a = findDeadlineAnchors(KOPF + 'Der Widerspruch muss spätestens am 15.04.2026 eingehen.')
     expect(a[0]).toMatchObject({ kind: 'widerspruch', explicitDueDateIso: '2026-04-15' })
   })
+
+  it('nimmt beim Bussgeldbescheid das Bescheiddatum und nicht ein vorangestelltes Tatdatum', () => {
+    const text =
+      'Stadt Köln\nBußgeldbescheid\nTatdatum: 01.02.2026\nBescheiddatum: 10.03.2026\n\nGegen diesen Bußgeldbescheid können Sie innerhalb von zwei Wochen Einspruch einlegen.'
+    const a = findDeadlineAnchors(text)
+    expect(a).toHaveLength(1)
+    expect(a[0].startDateIso).toBe('2026-03-10')
+  })
+
+  it('ignoriert konditionale Kuendigungsklauseln in Vertraegen', () => {
+    const text =
+      'Berlin, 12.03.2026\n\nArbeitsvertrag\nFalls der Arbeitgeber das Arbeitsverhältnis kündigt, gelten die gesetzlichen Fristen.'
+    expect(findDeadlineAnchors(text)).toHaveLength(0)
+  })
 })

@@ -1,6 +1,4 @@
-import { app } from 'electron'
-import { join } from 'path'
-import { readFile, mkdtemp, writeFile, rm } from 'fs/promises'
+import { readFile } from 'fs/promises'
 import { recognizeImage } from './ocr.service'
 import type { OcrQuality } from './image-preprocessor.service'
 import { logger } from './logger.service'
@@ -40,7 +38,12 @@ interface PdfPageImage {
  * der Leserichtung entspricht.
  */
 function pickPageImages(images: PdfPageImage[]): PdfPageImage[] {
-  return images.filter((img) => img.width * img.height >= OCR_MIN_IMAGE_PIXELS)
+  return images.filter((img) => {
+    if (img.width <= 0 || img.height <= 0) return false
+    if (img.width * img.height < OCR_MIN_IMAGE_PIXELS) return false
+    if (img.channels !== 1 && img.channels !== 3 && img.channels !== 4) return false
+    return img.data.byteLength >= img.width * img.height * img.channels
+  })
 }
 
 /** Rohpixel aus dem PDF in einen PNG-Buffer, den Tesseract lesen kann. */
@@ -57,9 +60,8 @@ async function rawToPng(img: PdfPageImage): Promise<Buffer> {
  * Zieht den Text eines gescannten PDFs per OCR nach. Wird nur gerufen, wenn
  * detectScannedPdf() die Textebene als unbrauchbar eingestuft hat.
  *
- * Der Umweg ueber temporaere PNG-Dateien ist Absicht: recognizeImage() nimmt
- * einen Dateipfad und bringt damit Worker-Caching und Preprocessing mit -
- * beides muessten wir hier sonst nachbauen.
+ * Verarbeitet alle Seitenbilder ausschliesslich im Arbeitsspeicher (Buffer) -
+ * vertrauliche Scans landen niemals im System-Temp-Ordner auf der Festplatte.
  *
  * Wirft nur, wenn das PDF gar nicht lesbar ist. Einzelne Problem-Seiten werden
  * uebersprungen und in `warning` gemeldet.
@@ -120,10 +122,6 @@ export async function ocrPdf(
     languages: languages.join('+')
   })
 
-  // Eigenes Temp-Verzeichnis: am Ende ein rm -r statt einzelner unlinks, und
-  // kein Kollisionsrisiko mit parallelen Importen.
-  const tmpDir = await mkdtemp(join(app.getPath('temp'), 'dozii-ocr-'))
-
   const pageTexts: string[] = []
   const textByPage = new Map<number, string>()
   const skippedPages: number[] = []
@@ -136,16 +134,13 @@ export async function ocrPdf(
       const page = targetPages[i]
       onProgress?.(i + 1, pagesToDo)
 
-      let pngs: Buffer[] = []
+      let candidates: PdfPageImage[] = []
+      let renderedPng: Buffer | null = null
       let method: 'embedded-image' | 'rendered' = 'embedded-image'
 
       // 1. Eingebettete Seitenbilder - der Normalfall bei Scans.
       try {
-        const candidates = pickPageImages(await extractImages(pdf, page))
-        pngs = []
-        for (const img of candidates) {
-          pngs.push(await rawToPng(img))
-        }
+        candidates = pickPageImages(await extractImages(pdf, page))
       } catch (err) {
         logger.warn(SOURCE, 'Bildextraktion fehlgeschlagen', {
           page,
@@ -153,14 +148,11 @@ export async function ocrPdf(
         })
       }
 
-      // 2. Fallback: Seite rendern. Braucht das optionale Peer-Paket
-      //    '@napi-rs/canvas', das NICHT installiert ist - schlaegt also
-      //    erwartbar fehl. Bleibt drin, damit es sofort greift, sobald das
-      //    Paket verfuegbar ist, und darf niemals die ganze OCR reissen.
-      if (pngs.length === 0) {
+      // 2. Fallback: Seite rendern (optionales Peer-Paket '@napi-rs/canvas').
+      if (candidates.length === 0) {
         try {
           const buf = await renderPageAsImage(pdf, page, { scale: RENDER_SCALE })
-          pngs = [Buffer.from(buf)]
+          renderedPng = Buffer.from(buf)
           method = 'rendered'
         } catch (err) {
           logger.debug(SOURCE, 'Seiten-Rendering nicht verfügbar', {
@@ -170,28 +162,30 @@ export async function ocrPdf(
         }
       }
 
-      if (pngs.length === 0) {
+      if (candidates.length === 0 && !renderedPng) {
         skippedPages.push(page)
         continue
       }
 
       try {
         const parts: string[] = []
-        for (let i = 0; i < pngs.length; i++) {
-          const tmpPath = join(tmpDir, `page-${page}-${i}.png`)
-          await writeFile(tmpPath, pngs[i])
-          const { text } = await recognizeImage(tmpPath, languages, quality)
+        if (renderedPng) {
+          const { text } = await recognizeImage(renderedPng, languages, quality)
           if (text.length > 0) parts.push(text)
-          // Temp-Datei sofort wieder weg: bei 40 Seiten in hoher Aufloesung
-          // summieren sich die PNGs sonst auf hunderte Megabyte.
-          await rm(tmpPath, { force: true }).catch(() => {
-            /* wird spaetestens mit dem Verzeichnis entfernt */
-          })
+        } else {
+          // Streifen einzeln konvertieren & erkennen -> minimaler Spitzen-RAM.
+          for (const img of candidates) {
+            const png = await rawToPng(img)
+            const { text } = await recognizeImage(png, languages, quality)
+            if (text.length > 0) parts.push(text)
+          }
         }
         if (parts.length > 0) {
           const pageText = parts.join(LINE_BREAK)
           pageTexts.push(pageText)
           textByPage.set(page, pageText)
+        } else {
+          skippedPages.push(page)
         }
         pagesProcessed++
         if (method === 'embedded-image') usedEmbedded = true
@@ -203,8 +197,8 @@ export async function ocrPdf(
           error: err instanceof Error ? err.message : String(err)
         })
       } finally {
-        // Puffer der Seite freigeben, bevor die naechste geladen wird.
-        pngs = []
+        candidates = []
+        renderedPng = null
       }
     }
   } finally {
@@ -213,12 +207,6 @@ export async function ocrPdf(
     // hundert Megabyte und dem Ende des Arbeitsspeichers.
     await pdf.loadingTask.destroy().catch((err: unknown) => {
       logger.debug(SOURCE, 'PDF-Proxy konnte nicht zerstoert werden', {
-        error: err instanceof Error ? err.message : String(err)
-      })
-    })
-    await rm(tmpDir, { recursive: true, force: true }).catch((err) => {
-      logger.warn(SOURCE, 'Temp-Verzeichnis konnte nicht aufgeräumt werden', {
-        tmpDir,
         error: err instanceof Error ? err.message : String(err)
       })
     })

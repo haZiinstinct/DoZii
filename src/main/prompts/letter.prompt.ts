@@ -548,11 +548,11 @@ ${bullets(spec.avoid)}`
  * liest, hilft dem Nutzer nicht weiter.
  */
 function appendLetterBodyRider(system: string, language: string): string {
-  if (language === 'de' || language === 'en') return system
+  if (language === 'de') return system
   return `${system}
 
-# LETTER BODY LANGUAGE (EXCEPTION TO THE RULE ABOVE)
-The text inside the "## Letter" section is addressed to a German authority, court, landlord, employer or company. Write the LETTER BODY in the LANGUAGE OF THE SOURCE DOCUMENT (German document -> German letter), even though the rest of your answer uses the output language defined above.
+# LETTER BODY LANGUAGE (IMPORTANT)
+The text inside the "## Letter" section is addressed to the sender/authority of the source document (e.g. German authority, court, landlord, employer or company). Write the LETTER BODY in the LANGUAGE OF THE SOURCE DOCUMENT (German document -> German letter), even if the UI/output language is different.
 Everything around the letter - "## Notice", "## What you still need to fill in", "## Before you send", "## Where to get help" - stays in the output language, because that part is for the user, not for the recipient.
 The subject line in "## Subject" belongs to the letter and follows the language of the letter body.
 Add one short sentence in the output language at the end of "## Notice" explaining that the letter is deliberately written in the language of the document so the recipient can read it.`

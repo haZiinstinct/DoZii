@@ -59,19 +59,38 @@ const BUSSGELD_HINTS = [
  * Arbeitsrecht: eine Klage gegen eine Kuendigung des Arbeitgebers geht ans
  * Arbeitsgericht, und dort laufen drei Wochen (§ 4 KSchG) - nicht der Monat
  * der VwGO. Versaeumt ist sie praktisch nicht heilbar.
+ *
+ * WICHTIG: Das blosse Wort "Arbeitgeber" steht auch in fast jedem Steuerbescheid
+ * ("vom Arbeitgeber uebermittelte Daten") und Sozialbescheid (Jobcenter/Agentur
+ * fuer Arbeit). Solche Behoerdenbescheide duerfen niemals als Arbeitsrecht
+ * eingestuft werden - sonst verlieren sie ihre +4-Tage-Bekanntgabefiktion.
  */
-const ARBEITSRECHT_HINTS = [
-  'arbeitsverhaeltnis',
-  'arbeitsvertrag',
-  'arbeitgeber',
-  'arbeitsgericht',
-  'kuendigungsschutz',
-  'kschg'
+const STRONG_EMPLOYMENT_HINTS = ['arbeitsgericht', 'kuendigungsschutz', 'kschg']
+
+const SOFT_EMPLOYMENT_HINTS = ['arbeitsverhaeltnis', 'arbeitsvertrag', 'beschaeftigungsverhaeltnis']
+
+const PUBLIC_AUTHORITY_HINTS = [
+  'finanzamt',
+  'steuerbescheid',
+  'einkommensteuer',
+  'jobcenter',
+  'agentur fuer arbeit',
+  'bundesagentur',
+  'sozialgericht',
+  'verwaltungsgericht',
+  'krankenkasse',
+  'rentenversicherung',
+  'bussgeldbescheid'
 ]
 
 /** Steht das Dokument im arbeitsrechtlichen Zusammenhang? */
 export function isEmploymentContext(hint: string | undefined): boolean {
-  return hint ? matches(normalizeHint(hint), ARBEITSRECHT_HINTS) : false
+  if (!hint) return false
+  const normalized = normalizeHint(hint)
+  if (matches(normalized, STRONG_EMPLOYMENT_HINTS)) return true
+  if (matches(normalized, PUBLIC_AUTHORITY_HINTS)) return false
+  if (matches(normalized, SOFT_EMPLOYMENT_HINTS)) return true
+  return normalized.includes('arbeitgeber') && normalized.includes('kuendig')
 }
 
 /**
@@ -121,8 +140,19 @@ export function defaultRuleFor(kind: DeadlineKind, hint?: string): DeadlineRule 
       }
 
     case 'einspruch':
-      // Zwei Fallgruppen mit unterschiedlicher Dauer.
-      if (matches(normalized, STEUER_HINTS) && !matches(normalized, BUSSGELD_HINTS)) {
+      // Zwei Fallgruppen mit unterschiedlicher Dauer. Steuerbescheid gewinnt
+      // auch dann, wenn eine Belehrung allgemein auf "Ordnungswidrigkeit" verweist,
+      // solange kein Bussgeldbescheid/OWiG vorliegt.
+      if (
+        matches(normalized, STEUER_HINTS) &&
+        !matches(normalized, [
+          'bussgeldbescheid',
+          'bussgeld',
+          'owig',
+          'verwarnungsgeld',
+          'fahrverbot'
+        ])
+      ) {
         return {
           kind,
           periodValue: 1,

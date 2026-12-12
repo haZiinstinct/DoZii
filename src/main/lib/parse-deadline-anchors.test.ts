@@ -247,4 +247,38 @@ describe('parseDeadlineAnchors', () => {
     expect(result[0].quote).toBe('Zahlbar bis zum 01.04.2026.')
     expect(result[0].periodText).toBeNull()
   })
+
+  it('verwirft zu kurze Zitate, halluzinierte Enddaten und unaufloesbare Zukunftsereignisse', () => {
+    const doc = 'Bescheid vom 10.03.2026. Die Frist beginnt erst nach Übergabe der Wohnung.'
+    // Zu kurzes Zitat (< 6 Zeichen)
+    expect(
+      parseDeadlineAnchors(modelAnswer([{ ...VALID_ANCHOR, quote: 'vom' }]), doc)
+    ).toHaveLength(0)
+    // Halluziniertes explicitDueDateIso, das nicht im Dokument steht, wird entfernt
+    const hallucinated = parseDeadlineAnchors(
+      modelAnswer([
+        {
+          ...VALID_ANCHOR,
+          quote: 'Bescheid vom 10.03.2026.',
+          explicitDueDateIso: '2026-12-31'
+        }
+      ]),
+      doc
+    )
+    expect(hallucinated).toHaveLength(1)
+    expect(hallucinated[0].explicitDueDateIso).toBeNull()
+    // Unaufloesbares Zukunftsereignis ohne festes Datum wird verworfen
+    expect(
+      parseDeadlineAnchors(
+        modelAnswer([
+          {
+            ...VALID_ANCHOR,
+            quote: 'Die Frist beginnt erst nach Übergabe der Wohnung.',
+            explicitDueDateIso: null
+          }
+        ]),
+        doc
+      )
+    ).toHaveLength(0)
+  })
 })

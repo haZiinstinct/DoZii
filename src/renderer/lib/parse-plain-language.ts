@@ -13,17 +13,24 @@
  * tsconfig/Bundle) - genau wie parse-analysis.ts es fuer die anderen Modi tut.
  */
 
+import { stripThinking } from '@shared/strip-thinking'
+import { normalizeForMatch } from './parse-analysis'
+
 export type Urgency = 'high' | 'medium' | 'low'
 
 export interface PlainAction {
   text: string
   /** Woertliche Fristangabe aus dem Dokument, null wenn keine genannt ist. */
   deadline: string | null
+  /** true wenn Frist-Zahlen/-Daten im Originaldokument belegt sind (oder keine Frist vorliegt). */
+  deadlineVerified?: boolean
 }
 
 export interface PlainFact {
   label: string
   value: string
+  /** false wenn Zahlen/Betraege/Daten/Aktenzeichen in `value` nicht im Originaltext vorkommen. */
+  verified?: boolean
 }
 
 export interface PlainTerm {
@@ -42,6 +49,8 @@ export interface PlainLanguageResult {
   facts: PlainFact[]
   terms: PlainTerm[]
   gaps: string[]
+  /** Anzahl Fakten/Fristen mit unbelegten Zahlen oder Kennziffern (nur gesetzt wenn documentText uebergeben). */
+  unverifiedFactCount: number
 }
 
 // ============================================================================
@@ -52,12 +61,20 @@ const HEADINGS = {
   headline: ['Das Wichtigste', 'The main point', 'Main point'],
   urgency: ['Dringlichkeit', 'Urgency'],
   about: ['Worum geht es', 'What this is about', 'What it is about'],
-  demand: ['Was man von dir will', 'What they want from you'],
+  demand: ['Was man von dir will', 'What they want from you', 'What this means for you'],
   ifNothing: ['Was passiert, wenn du nichts tust', 'What happens if you do nothing'],
-  actions: ['Was du tun kannst', 'What you can do'],
-  facts: ['Wichtige Zahlen und Daten', 'Important numbers and dates'],
-  terms: ['Schwierige Woerter', 'Schwierige Wörter', 'Difficult words'],
-  gaps: ['Was im Dokument nicht steht', 'What the document does not say']
+  actions: ['Was du tun kannst', 'What you can do', 'What you should do'],
+  facts: [
+    'Wichtige Zahlen und Daten',
+    'Important numbers and dates',
+    'Important facts and figures'
+  ],
+  terms: ['Schwierige Woerter', 'Schwierige Wörter', 'Difficult words', 'Terms explained'],
+  gaps: [
+    'Was im Dokument nicht steht',
+    'What the document does not say',
+    'What is missing or unclear'
+  ]
 } as const
 
 const LEVEL_LABELS = ['Stufe', 'Level', 'Dringlichkeit', 'Urgency']
@@ -83,6 +100,19 @@ const EMPTY_MARKERS = [
   'nothing to do',
   'nothing of that in the document',
   'not stated in the document',
+  'ninguno',
+  'ninguna',
+  'nada',
+  'aucun',
+  'aucune',
+  'rien',
+  'nenhum',
+  'nenhuma',
+  'нет',
+  'ничего',
+  'لا يوجد',
+  'なし',
+  '无',
   'n/a',
   '-'
 ]
@@ -105,7 +135,7 @@ function extractSection(markdown: string, titles: readonly string[]): string | n
   for (const title of titles) {
     const flexible = escapeRegExp(title).replace(/\s+/g, '[\\s-]+').replace(/,/g, ',?')
     const re = new RegExp(
-      `^#{1,4}\\s*\\**\\s*(?:\\d+[.)]\\s*)?${flexible}[^\\n]*(?:\\n|$)([\\s\\S]*?)(?=^#{1,4}\\s|(?![\\s\\S]))`,
+      `^#{1,4}\\s*\\**\\s*(?:\\d+[.)]\\s*)?${flexible}[^\\n]*(?:\\n|$)([\\s\\S]*?)(?=^#{1,4}(?:\\s|$)|(?![\\s\\S]))`,
       'im'
     )
     const match = markdown.match(re)
@@ -125,7 +155,8 @@ function cleanValue(raw: string): string {
 
 /**
  * Liest `**Label:** Wert`. Akzeptiert auch `**Label**: Wert`, `Label: Wert`
- * und den Wert auf der Folgezeile.
+ * und den Wert auf der Folgezeile (stoppt aber vor dem naechsten `**Label:**`
+ * oder einer Ueberschrift, damit `**Warum:**` nie als Wert von `**Stufe:**` landet).
  */
 function extractField(block: string, labels: readonly string[]): string | null {
   for (const label of labels) {
@@ -138,7 +169,10 @@ function extractField(block: string, labels: readonly string[]): string | null {
     let value = cleanValue(match[1])
     if (!value) {
       const rest = block.slice((match.index ?? 0) + match[0].length)
-      value = cleanValue(rest.split('\n').find((l) => l.trim().length > 0) ?? '')
+      const nextLine = rest.split('\n').find((l) => l.trim().length > 0) ?? ''
+      if (!/^\s*(?:[-*•]\s*)?\*\*|^\s*#/.test(nextLine)) {
+        value = cleanValue(nextLine)
+      }
     }
     if (value) return value
   }
@@ -183,46 +217,117 @@ function paragraph(section: string | null): string {
 }
 
 // ============================================================================
-// Normalisierung
+// Normalisierung & Fakten-Belegpruefung
 // ============================================================================
 
 function normalizeUrgency(raw: string | null): Urgency {
   if (!raw) return 'medium'
-  const s = raw.toLowerCase()
-  if (/hoch|high|dringend|urgent|eilig|sofort|critical/.test(s)) return 'high'
-  if (/niedrig|low|gering|keine eile|informativ/.test(s)) return 'low'
+  const s = raw.toLowerCase().trim()
+  // Negierte Formen ("nicht hoch", "not high") zuerst abfangen
+  if (/(?:nicht|not|kein(?:e)?)\s+(?:hoch|high|dringend|urgent)/i.test(s)) return 'low'
+  if (
+    /\b(?:hoch|high|dringend|urgent|eilig|sofort|critical|alta|élevée|elevee|высокая)\b|高|عاجل/.test(
+      s
+    )
+  ) {
+    return 'high'
+  }
+  if (
+    /\b(?:niedrig|low|gering|keine eile|informativ|baja|faible|baixa|низкая)\b|低|منخفض/.test(s)
+  ) {
+    return 'low'
+  }
   return 'medium'
 }
 
-// (bis: 12.03.2026) / (Frist: ...) / (by: ...) / (until: ...)
-const DEADLINE_RE = /\(\s*(?:bis|frist|deadline|by|until|due)\s*:?\s*([^)]*)\)/i
-const NO_DEADLINE_RE = /^(?:keine(?:\s+frist)?|ohne\s+frist|no\s+deadline|none|n\/?a|-{1,2})$/i
+// (bis: 12.03.2026) / (Frist: ...) / (by: ...) / (until: ...) - alle Vorkommen,
+// wir nehmen das LETZTE, damit ein "(bis 12 Uhr)" mitten im Satz nicht gewinnt.
+const DEADLINE_GLOBAL_RE =
+  /\(\s*(?:bis|frist|deadline|by|until|due|plazo|d[ée]lai|prazo)\s*:?\s*([^)]*)\)/gi
+const NO_DEADLINE_RE =
+  /^(?:keine(?:\s+frist)?|ohne\s+frist|no\s+deadline|sin\s+plazo|pas\s+de\s+d[ée]lai|aucun\s+d[ée]lai|sem\s+prazo|нет\s+срока|لا\s+يوجد\s+موعد|期限なし|无期限|none|n\/?a|-{1,2})$/i
+
+/**
+ * Prueft, ob harte Kennwerte (Betraege, Daten, IBANs, Aktenzeichen, laengere
+ * Zahlen) in einem Fakten- oder Fristfeld tatsaechlich im Originaldokument
+ * stehen. Verhindert still halluzinierte Betraege oder Daten in "Einfach erklaert".
+ */
+function verifyFactTokens(value: string, normalizedDoc: string, compactDocDigits: string): boolean {
+  // Relevante numerische/alphanumerische Tokens extrahieren:
+  // - IBANs / lange Kennungen (mind. 2 Buchstaben + 4+ Ziffern oder >= 4 Ziffern)
+  // - Betraege/Zahlen mit Dezimal-/Tausendertrennern (z.B. 1.250,00 / 240,50 / 420)
+  // - Daten (15.03.2026, 2026-03-15)
+  const tokens = value.match(
+    /\b[A-Z]{2}\d{2}(?:[\s-]?\w){8,30}\b|\b\d[\d.,/-]{1,}\d\b|\b\d{2,}\b/gi
+  )
+  if (!tokens || tokens.length === 0) return true
+
+  for (const rawTok of tokens) {
+    const normTok = normalizeForMatch(rawTok)
+    if (normalizedDoc.includes(normTok)) continue
+    // Tausendertrenner / Leerzeichen / dezimal-00-Varianten tolerieren (z.B. "1250" vs "1.250,00")
+    const digitsOnly = rawTok.replace(/\D/g, '')
+    if (digitsOnly.length >= 2 && compactDocDigits.includes(digitsOnly)) continue
+    // "240,00" im Dokument vs "240" in der Ausgabe oder umgekehrt
+    const strippedZeros = digitsOnly.replace(/00$/, '')
+    if (
+      strippedZeros.length >= 2 &&
+      digitsOnly.endsWith('00') &&
+      compactDocDigits.includes(strippedZeros)
+    ) {
+      continue
+    }
+    return false
+  }
+  return true
+}
 
 // ============================================================================
 // Sektions-Parser
 // ============================================================================
 
-function extractActions(section: string | null): PlainAction[] {
+function extractActions(
+  section: string | null,
+  normalizedDoc: string | null,
+  compactDocDigits: string | null
+): PlainAction[] {
   if (!section) return []
   const actions: PlainAction[] = []
   for (const line of listLines(section)) {
     // Checkbox-Marker entfernen: "[ ]", "[x]", "[X]"
     const body = line.replace(/^\[\s*[xX✓]?\s*\]\s*/, '')
-    const match = body.match(DEADLINE_RE)
+    const matches = [...body.matchAll(DEADLINE_GLOBAL_RE)]
+    const match = matches.length > 0 ? matches[matches.length - 1] : null
     let deadline: string | null = null
     if (match) {
       const value = cleanValue(match[1])
       deadline = value && !NO_DEADLINE_RE.test(value) ? value : null
     }
-    const text = cleanValue(match ? body.replace(match[0], ' ') : body)
+    let textBody = body
+    if (match && match.index !== undefined) {
+      textBody = body.slice(0, match.index) + ' ' + body.slice(match.index + match[0].length)
+    }
+    const text = cleanValue(textBody)
     if (!text || isEmptyMarker(text)) continue
-    actions.push({ text, deadline })
+    const deadlineVerified =
+      deadline && normalizedDoc && compactDocDigits
+        ? verifyFactTokens(deadline, normalizedDoc, compactDocDigits)
+        : undefined
+    actions.push({
+      text,
+      deadline,
+      ...(deadlineVerified !== undefined ? { deadlineVerified } : {})
+    })
   }
   return actions
 }
 
 /** `- **Label:** Wert` und - als Rueckfallebene - `- Label: Wert`. */
-function extractLabeled(section: string | null): PlainFact[] {
+function extractLabeled(
+  section: string | null,
+  normalizedDoc: string | null = null,
+  compactDocDigits: string | null = null
+): PlainFact[] {
   if (!section) return []
   const items: PlainFact[] = []
   for (const line of listLines(section)) {
@@ -233,7 +338,15 @@ function extractLabeled(section: string | null): PlainFact[] {
     const label = cleanValue(hit[1])
     const value = cleanValue(hit[2])
     if (!label || !value || isEmptyMarker(label)) continue
-    items.push({ label, value })
+    const verified =
+      normalizedDoc && compactDocDigits
+        ? verifyFactTokens(value, normalizedDoc, compactDocDigits)
+        : undefined
+    items.push({
+      label,
+      value,
+      ...(verified !== undefined ? { verified } : {})
+    })
   }
   return items
 }
@@ -252,11 +365,17 @@ function extractGaps(section: string | null): string[] {
 /**
  * null nur, wenn selbst "Das Wichtigste" oder "Worum geht es" fehlt - ohne
  * diese beiden traegt die Karte nichts. Alles andere darf fehlen.
+ *
+ * Wird `documentText` uebergeben, prueft der Parser Zahlen, Betraege, Daten
+ * und Kennziffern in `facts` und `actions[].deadline` gegen das Dokument.
  */
-export function parsePlainLanguage(markdown: string): PlainLanguageResult | null {
+export function parsePlainLanguage(
+  markdown: string,
+  documentText?: string
+): PlainLanguageResult | null {
   try {
     if (!markdown) return null
-    const md = markdown.replace(/\r\n?/g, '\n')
+    const md = stripThinking(markdown).replace(/\r\n?/g, '\n')
 
     const headline = firstLine(extractSection(md, HEADINGS.headline))
     const about = paragraph(extractSection(md, HEADINGS.about))
@@ -269,6 +388,24 @@ export function parsePlainLanguage(markdown: string): PlainLanguageResult | null
       ? (extractField(urgencySection, LEVEL_LABELS) ?? firstLine(urgencySection))
       : null
 
+    const normalizedDoc = documentText ? normalizeForMatch(documentText) : null
+    // Ziffern ohne Leerzeichen/Tausendertrenner fuer robuste Betrags-/IBAN-Pruefung.
+    const compactDocDigits = documentText ? documentText.replace(/[\s\u00a0.,/-]+/g, '') : null
+
+    const actions = extractActions(
+      extractSection(md, HEADINGS.actions),
+      normalizedDoc,
+      compactDocDigits
+    )
+    const facts = extractLabeled(
+      extractSection(md, HEADINGS.facts),
+      normalizedDoc,
+      compactDocDigits
+    )
+    const unverifiedFactCount =
+      facts.filter((f) => f.verified === false).length +
+      actions.filter((a) => a.deadlineVerified === false).length
+
     return {
       headline,
       urgency: normalizeUrgency(levelRaw),
@@ -276,13 +413,14 @@ export function parsePlainLanguage(markdown: string): PlainLanguageResult | null
       about,
       demand: paragraph(extractSection(md, HEADINGS.demand)),
       ifNothing: paragraph(extractSection(md, HEADINGS.ifNothing)),
-      actions: extractActions(extractSection(md, HEADINGS.actions)),
-      facts: extractLabeled(extractSection(md, HEADINGS.facts)),
+      actions,
+      facts,
       terms: extractLabeled(extractSection(md, HEADINGS.terms)).map((t) => ({
         term: t.label,
         explanation: t.value
       })),
-      gaps: extractGaps(extractSection(md, HEADINGS.gaps))
+      gaps: extractGaps(extractSection(md, HEADINGS.gaps)),
+      unverifiedFactCount
     }
   } catch {
     return null

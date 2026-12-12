@@ -9,7 +9,7 @@
 
 import os from 'os'
 import { app } from 'electron'
-import { readFileSync } from 'fs'
+import { open } from 'fs/promises'
 import { detectHardware } from './hardware-detector.service'
 import {
   checkOllamaStatus,
@@ -45,18 +45,30 @@ async function ollamaVersion(): Promise<string | null> {
   }
 }
 
+/** Maximal so viele Bytes vom Ende der Logdatei lesen (verhindert 5-MB-Voll-Read). */
+const MAX_LOG_TAIL_BYTES = 256 * 1024
+
 /**
- * Liest die letzten Fehler aus der laufenden Logdatei.
+ * Liest die letzten Fehler aus der laufenden Logdatei (asynchron, nur Tail).
  *
  * Jede Zeile ist ein JSON-Objekt; gebraucht werden Zeitpunkt, Quelle und
  * Meldung. Der Meta-Block bleibt bewusst draussen - dort landen Prompts,
  * Zitate und Dateinamen.
  */
-function recentErrors(): string[] {
+async function recentErrors(): Promise<string[]> {
   const file = logger.getCurrentLogFile()
   if (!file) return []
+  let handle: Awaited<ReturnType<typeof open>> | null = null
   try {
-    const lines = readFileSync(file, 'utf8').split('\n').filter(Boolean)
+    handle = await open(file, 'r')
+    const info = await handle.stat()
+    const readLen = Math.min(info.size, MAX_LOG_TAIL_BYTES)
+    const offset = Math.max(0, info.size - readLen)
+    const buf = Buffer.alloc(readLen)
+    if (readLen > 0) {
+      await handle.read(buf, 0, readLen, offset)
+    }
+    const lines = buf.toString('utf8').split('\n').filter(Boolean)
     const out: string[] = []
     for (let i = lines.length - 1; i >= 0 && out.length < MAX_ERROR_LINES; i--) {
       try {
@@ -65,15 +77,22 @@ function recentErrors(): string[] {
         const when = typeof e.ts === 'string' ? e.ts.slice(0, 19).replace('T', ' ') : '?'
         out.push(sanitizeLogLine(`[${e.lvl}] ${when} ${e.src ?? '?'}: ${e.msg ?? ''}`))
       } catch {
-        // Halbe Zeile am Dateiende - ueberspringen.
+        // Halbe Zeile am Tail-Anfang oder Dateiende - ueberspringen.
       }
     }
     return out.reverse()
   } catch (err) {
-    logger.warn(SOURCE, 'Logdatei nicht lesbar', {
-      error: err instanceof Error ? err.message : String(err)
-    })
+    const code = (err as NodeJS.ErrnoException)?.code
+    if (code !== 'ENOENT') {
+      logger.warn(SOURCE, 'Logdatei nicht lesbar', {
+        error: err instanceof Error ? err.message : String(err)
+      })
+    }
     return []
+  } finally {
+    await handle?.close().catch(() => {
+      /* best effort */
+    })
   }
 }
 
@@ -82,15 +101,21 @@ function recentErrors(): string[] {
  * abstuerzt, ist wertlos - fehlende Teile stehen als "unbekannt" drin.
  */
 export async function createDiagnosticReport(): Promise<string> {
-  const hardware = await detectHardware()
-  const status = await checkOllamaStatus()
+  const [hardware, status, errors] = await Promise.all([
+    detectHardware(),
+    checkOllamaStatus(),
+    recentErrors()
+  ])
 
-  const installed = status.connected
-    ? await listModels()
-        .then((m) => m.map((x) => x.name))
-        .catch(() => [])
-    : []
-  const loadedRaw = status.connected ? await listLoadedModels().catch(() => []) : []
+  const [installed, loadedRaw, version] = status.connected
+    ? await Promise.all([
+        listModels()
+          .then((m) => m.map((x) => x.name))
+          .catch(() => []),
+        listLoadedModels().catch(() => []),
+        ollamaVersion()
+      ])
+    : [[], [], null]
 
   const input: DiagnosticInput = {
     appVersion: app.getVersion(),
@@ -104,7 +129,7 @@ export async function createDiagnosticReport(): Promise<string> {
     recommendedModel: hardware.recommendedModel,
     selectedModel: getSettings().selectedModel,
     ollamaReachable: status.connected,
-    ollamaVersion: status.connected ? await ollamaVersion() : null,
+    ollamaVersion: version,
     installedModels: installed,
     loadedModels: loadedRaw.map((m) => ({
       name: m.name,
@@ -112,7 +137,7 @@ export async function createDiagnosticReport(): Promise<string> {
       vramPercent:
         m.size > 0 ? Math.max(0, Math.min(100, Math.round((m.sizeVram / m.size) * 100))) : 0
     })),
-    recentErrors: recentErrors()
+    recentErrors: errors
   }
 
   logger.info(SOURCE, 'Diagnosebericht erstellt', {

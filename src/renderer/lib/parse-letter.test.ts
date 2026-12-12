@@ -111,7 +111,7 @@ hiermit lege ich Widerspruch ein.
     expect(result).not.toBeNull()
     expect(result!.notice).toBe('This is a draft, not legal advice.')
     expect(result!.subject).toBe('Objection against the decision of [Date]')
-    expect(result!.placeholders).toEqual(['[Signature]'])
+    expect(result!.placeholders).toEqual(['[Signature]', '[Date]'])
     expect(result!.todos).toEqual(['[Your name] - your full name'])
     expect(result!.checklist).toEqual(['Check the deadline'])
     expect(result!.help).toEqual(['Consumer advice centre'])

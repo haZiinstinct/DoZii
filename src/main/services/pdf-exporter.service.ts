@@ -1,4 +1,5 @@
-import { BrowserWindow, dialog, shell } from 'electron'
+import { BrowserWindow, dialog, session, shell } from 'electron'
+import { randomUUID } from 'crypto'
 import { writeFile } from 'fs/promises'
 import { eq } from 'drizzle-orm'
 import { getDb, schema } from '../db'
@@ -6,6 +7,10 @@ import { getDocumentById } from './document-store.service'
 import { logger } from './logger.service'
 import { redactText } from '@shared/redaction'
 import { modeExportLabel } from '@shared/mode-labels'
+import { stripThinking } from '@shared/strip-thinking'
+
+const PDF_RENDER_TIMEOUT_MS = 30_000
+const REDACTED_DOC_LABEL = 'Dokument (geschwärzt)'
 
 export interface PdfExportResult {
   ok: boolean
@@ -17,30 +22,43 @@ export interface PdfExportResult {
   cancelled?: true
 }
 
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} (Timeout nach ${ms / 1000}s)`)), ms)
+  })
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer) clearTimeout(timer)
+  })
+}
+
 /**
  * Export an analysis result as a PDF. Uses Electron's printToPDF API by
- * rendering a temporary offscreen BrowserWindow with a styled HTML page.
- * No external dependencies required.
+ * rendering a temporary offscreen BrowserWindow backed by an ephemeral
+ * in-memory protocol (no 2 MB `data:` URL limit, no temp HTML on disk).
  */
 export async function exportAnalysisAsPdf(
   analysisId: string,
   parent: BrowserWindow,
   /**
-   * Personenbezogene Daten vor dem Export maskieren. Wurde frueher fuer PDF
-   * stillschweigend ignoriert - der Nutzer sah das Haekchen, bekam aber ein
-   * PDF mit ungeschwaerzter IBAN und gab es so an die Beratungsstelle weiter.
+   * Personenbezogene Daten vor dem Export maskieren. Maskiert Inhalt UND
+   * Dateiname/Metadaten, damit auch "Arbeitszeugnis_Max_Mustermann.pdf" nicht
+   * ueber Kopfzeile oder Ausgabedateiname durchrutscht.
    */
-  redact = false
+  redact = false,
+  preloadedAnalysis?: typeof schema.analyses.$inferSelect
 ): Promise<PdfExportResult> {
-  const db = getDb()
-  const analysis = db.select().from(schema.analyses).where(eq(schema.analyses.id, analysisId)).get()
+  const analysis =
+    preloadedAnalysis ??
+    getDb().select().from(schema.analyses).where(eq(schema.analyses.id, analysisId)).get()
 
   if (!analysis) {
     return { ok: false, error: 'Analyse nicht gefunden' }
   }
 
   const doc = getDocumentById(analysis.documentId)
-  const docName = doc?.filename ?? 'Unbekanntes Dokument'
+  const rawDocName = doc?.filename ?? 'Unbekanntes Dokument'
+  const docName = redact ? REDACTED_DOC_LABEL : rawDocName
 
   // Ask user where to save
   const saveResult = await dialog.showSaveDialog(parent, {
@@ -52,37 +70,71 @@ export async function exportAnalysisAsPdf(
     return { ok: false, cancelled: true }
   }
 
-  const redaction = redact ? redactText(analysis.result) : null
+  const cleanedSource = stripThinking(analysis.result)
+  const redaction = redact ? redactText(cleanedSource) : null
   const html = buildAnalysisHtml({
     documentName: docName,
     redactedCount: redaction?.spans.length,
     mode: analysis.mode,
     modelUsed: analysis.modelUsed,
     createdAt: analysis.createdAt,
-    resultMarkdown: redaction?.text ?? analysis.result
+    resultMarkdown: redaction?.text ?? cleanedSource
   })
 
-  // Render in an offscreen window
+  // Isolierte In-Memory-Session + eigenes Protokoll: umgeht die 2-MB-Grenze
+  // von data:-URLs und schreibt sensible Analyse-Inhalte nie ins Temp-Verzeichnis.
+  const partition = `dozii-pdf-${randomUUID()}`
+  const pdfSession = session.fromPartition(partition, { cache: false })
+  const scheme = 'dozii-pdf'
+  pdfSession.protocol.handle(scheme, () => {
+    return new Response(html, {
+      status: 200,
+      headers: {
+        'content-type': 'text/html; charset=utf-8',
+        'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'"
+      }
+    })
+  })
+
   const pdfWin = new BrowserWindow({
     show: false,
     webPreferences: {
+      session: pdfSession,
+      nodeIntegration: false,
+      contextIsolation: true,
       sandbox: true,
+      javascript: false,
       offscreen: true
+    }
+  })
+  pdfWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  pdfWin.webContents.on('will-navigate', (event, url) => {
+    if (!url.startsWith(`${scheme}://`)) {
+      event.preventDefault()
     }
   })
 
   try {
-    const dataUrl = 'data:text/html;charset=utf-8,' + encodeURIComponent(html)
-    await pdfWin.loadURL(dataUrl)
-    const pdfBuffer = await pdfWin.webContents.printToPDF({
-      pageSize: 'A4',
-      printBackground: true,
-      margins: { top: 0.6, bottom: 0.6, left: 0.6, right: 0.6 }
-    })
+    await withTimeout(
+      pdfWin.loadURL(`${scheme}://export/index.html`),
+      PDF_RENDER_TIMEOUT_MS,
+      'PDF-Vorlage konnte nicht geladen werden'
+    )
+    const pdfBuffer = await withTimeout(
+      pdfWin.webContents.printToPDF({
+        pageSize: 'A4',
+        printBackground: true,
+        margins: { top: 0.6, bottom: 0.6, left: 0.6, right: 0.6 }
+      }),
+      PDF_RENDER_TIMEOUT_MS,
+      'PDF-Erzeugung abgebrochen'
+    )
     await writeFile(saveResult.filePath, pdfBuffer)
+    // Privacy: niemals den vollstaendigen Dateipfad ins Log schreiben.
     logger.info('pdf-exporter', 'PDF exported', {
       analysisId,
-      path: saveResult.filePath
+      bytes: pdfBuffer.byteLength,
+      redactedCount: redaction?.spans.length ?? 0
     })
 
     // Show in file explorer
@@ -103,7 +155,12 @@ export async function exportAnalysisAsPdf(
       error: err instanceof Error ? err.message : 'PDF-Export fehlgeschlagen'
     }
   } finally {
-    pdfWin.destroy()
+    if (!pdfWin.isDestroyed()) pdfWin.destroy()
+    try {
+      pdfSession.protocol.unhandle(scheme)
+    } catch {
+      /* best effort */
+    }
   }
 }
 
@@ -129,14 +186,23 @@ function escapeHtml(s: string): string {
  * bloat the bundle.
  */
 function renderMarkdown(md: string): string {
-  const lines = md.split('\n')
+  const lines = md.replace(/\r\n?/g, '\n').split('\n')
   const out: string[] = []
   let inCode = false
+  let listMode: 'ul' | 'ol' | null = null
+
+  const closeList = (): void => {
+    if (listMode) {
+      out.push(`</${listMode}>`)
+      listMode = null
+    }
+  }
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
 
-    if (line.match(/^```/)) {
+    if (/^```/.test(line)) {
+      closeList()
       if (!inCode) {
         out.push('<pre><code>')
         inCode = true
@@ -152,42 +218,65 @@ function renderMarkdown(md: string): string {
       continue
     }
 
+    // Horizontal rule
+    if (/^\s*(?:---+|\*\*\*+|___+)\s*$/.test(line)) {
+      closeList()
+      out.push('<hr>')
+      continue
+    }
+
     // Headings
-    if (line.match(/^####\s+/)) {
+    if (/^####\s+/.test(line)) {
+      closeList()
       out.push(`<h4>${inline(line.replace(/^####\s+/, ''))}</h4>`)
       continue
     }
-    if (line.match(/^###\s+/)) {
+    if (/^###\s+/.test(line)) {
+      closeList()
       out.push(`<h3>${inline(line.replace(/^###\s+/, ''))}</h3>`)
       continue
     }
-    if (line.match(/^##\s+/)) {
+    if (/^##\s+/.test(line)) {
+      closeList()
       out.push(`<h2>${inline(line.replace(/^##\s+/, ''))}</h2>`)
       continue
     }
-    if (line.match(/^#\s+/)) {
+    if (/^#\s+/.test(line)) {
+      closeList()
       out.push(`<h1>${inline(line.replace(/^#\s+/, ''))}</h1>`)
       continue
     }
 
     // Blockquote
-    if (line.match(/^>\s/)) {
-      out.push(`<blockquote>${inline(line.replace(/^>\s/, ''))}</blockquote>`)
+    if (/^>\s?/.test(line)) {
+      closeList()
+      out.push(`<blockquote>${inline(line.replace(/^>\s?/, ''))}</blockquote>`)
       continue
     }
 
     // Unordered list
-    if (line.match(/^\s*[-*]\s+/)) {
+    if (/^\s*[-*]\s+/.test(line)) {
+      if (listMode !== 'ul') {
+        closeList()
+        out.push('<ul>')
+        listMode = 'ul'
+      }
       out.push(`<li>${inline(line.replace(/^\s*[-*]\s+/, ''))}</li>`)
       continue
     }
 
     // Ordered list
-    if (line.match(/^\s*\d+\.\s+/)) {
+    if (/^\s*\d+\.\s+/.test(line)) {
+      if (listMode !== 'ol') {
+        closeList()
+        out.push('<ol>')
+        listMode = 'ol'
+      }
       out.push(`<li>${inline(line.replace(/^\s*\d+\.\s+/, ''))}</li>`)
       continue
     }
 
+    closeList()
     if (line.trim() === '') {
       out.push('<br>')
       continue
@@ -196,10 +285,12 @@ function renderMarkdown(md: string): string {
     out.push(`<p>${inline(line)}</p>`)
   }
 
-  // Wrap adjacent <li>s in <ul>
-  let html = out.join('\n')
-  html = html.replace(/(<li>[\s\S]*?<\/li>\n?)+/g, (m) => `<ul>${m}</ul>`)
-  return html
+  closeList()
+  if (inCode) {
+    out.push('</code></pre>')
+  }
+
+  return out.join('\n')
 }
 
 function inline(text: string): string {

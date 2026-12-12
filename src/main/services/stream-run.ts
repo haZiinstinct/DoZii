@@ -20,7 +20,7 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks'
 
-export type RunScope = 'analysis' | 'chat'
+export type RunScope = 'analysis' | 'chat' | 'deadlines'
 
 export interface StreamRun {
   id: string

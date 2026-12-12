@@ -11,7 +11,7 @@
  * entwickelt: hier wurde nacktes JSON akzeptiert, dort nur eingezaeuntes.
  */
 
-import { isInDocument } from './parse-analysis'
+import { isInNormalizedDocument, normalizeForMatch } from './parse-analysis'
 import { stripThinking } from '@shared/strip-thinking'
 import { findJson } from '@shared/json-blocks'
 
@@ -100,12 +100,22 @@ function toBool(raw: unknown): boolean {
   return false
 }
 
-/** Ampel-Wert normalisieren; akzeptiert auch deutsche Farben. Default: yellow. */
+/** Ampel-Wert normalisieren; akzeptiert auch deutsche Farben und high/medium/low. Default: yellow. */
 function normalizeClauseSeverity(raw: unknown): ClauseSeverity {
   const s = toText(raw).toLowerCase()
-  if (s.startsWith('red') || s.startsWith('rot')) return 'red'
-  if (s.startsWith('green') || s.startsWith('gruen') || s.startsWith('grün')) return 'green'
-  if (s.startsWith('yellow') || s.startsWith('gelb')) return 'yellow'
+  if (s.startsWith('red') || s.startsWith('rot') || s.startsWith('high') || s.startsWith('hoch')) {
+    return 'red'
+  }
+  if (
+    s.startsWith('green') ||
+    s.startsWith('gruen') ||
+    s.startsWith('grün') ||
+    s.startsWith('low') ||
+    s.startsWith('niedrig')
+  ) {
+    return 'green'
+  }
+  if (s.startsWith('yellow') || s.startsWith('gelb') || s.startsWith('medium')) return 'yellow'
   return 'yellow'
 }
 
@@ -137,7 +147,7 @@ function looksLikeContractResult(o: Record<string, unknown>): boolean {
   if (Array.isArray(o.clauses)) return true
   if (typeof o.overallRisk === 'object' && o.overallRisk !== null) return true
   if (Array.isArray(o.missingClauses)) return true
-  return o.notAContract === true
+  return toBool(o.notAContract)
 }
 
 /**
@@ -160,19 +170,26 @@ function mapParties(raw: unknown): ContractParty[] {
     .filter((p) => p.role || p.name)
 }
 
-function mapKeyTerms(raw: unknown, documentText: string): ContractKeyTerm[] {
+function mapKeyTerms(raw: unknown, normalizedDoc: string): ContractKeyTerm[] {
   return toObjectArray(raw)
     .map((t) => {
       const label = toText(t.label)
       const value = toText(t.value)
       const quote = toTextOrNull(t.quote)
       // Ohne Zitat pruefen wir den Wert selbst - Betraege stehen meist woertlich drin.
-      return { label, value, quote, verified: isInDocument(quote ?? value, documentText) }
+      return {
+        label,
+        value,
+        quote,
+        verified:
+          isInNormalizedDocument(quote ?? undefined, normalizedDoc) ||
+          isInNormalizedDocument(value, normalizedDoc)
+      }
     })
     .filter((t) => t.label.length > 0)
 }
 
-function mapClauses(raw: unknown, documentText: string): ContractClause[] {
+function mapClauses(raw: unknown, normalizedDoc: string): ContractClause[] {
   return toObjectArray(raw)
     .map((c) => {
       const quote = toText(c.quote)
@@ -186,7 +203,7 @@ function mapClauses(raw: unknown, documentText: string): ContractClause[] {
         why: toText(c.why),
         typical: toTextOrNull(c.typical),
         askFor: toTextOrNull(c.askFor),
-        verified: isInDocument(quote, documentText)
+        verified: isInNormalizedDocument(quote, normalizedDoc)
       }
     })
     .filter((c) => c.title.length > 0 || c.quote.length > 0)
@@ -255,13 +272,14 @@ export function parseContractCheck(raw: string, documentText: string): ContractC
     const parsed = findContractJson(stripThinking(raw))
     if (!parsed) return null
 
-    const clauses = mapClauses(parsed.clauses, documentText)
+    const normalizedDoc = normalizeForMatch(documentText)
+    const clauses = mapClauses(parsed.clauses, normalizedDoc)
 
     return {
       documentType: toText(parsed.documentType) || 'sonstiges',
       notAContract: toBool(parsed.notAContract),
       parties: mapParties(parsed.parties),
-      keyTerms: mapKeyTerms(parsed.keyTerms, documentText),
+      keyTerms: mapKeyTerms(parsed.keyTerms, normalizedDoc),
       clauses,
       missingClauses: mapMissing(parsed.missingClauses),
       overallRisk: mapRisk(parsed.overallRisk, clauses),

@@ -1,19 +1,13 @@
 /**
  * Findet die JSON-Kandidaten in einer Modellantwort.
  *
- * Die Prompts verlangen einen ```json-Block, und die meisten Modelle liefern
- * ihn auch. qwen3:4b nicht: es schreibt das JSON nackt hin. Ergebnis war ein
- * Totalausfall bei allen sieben Zeugnissen - das Modell hatte gut 5000 Token
- * lang die richtige Antwort geschrieben, und der Parser hat sie weggeworfen,
- * weil die drei Backticks fehlten.
- *
  * Reihenfolge: eingezaeunte Bloecke zuerst, von hinten nach vorne, weil die
  * echte Antwort am Ende steht und weiter oben Beispiele im Prompt-Echo
- * stehen koennen. Erst danach der nackte Fall.
+ * stehen koennen. Erst danach nackte Top-Level-Objekte (ebenfalls von hinten).
  */
 
 /** Die aeusserste geklammerte Struktur ab `start`, oder null. */
-function balancedObjectAt(text: string, start: number): string | null {
+function balancedObjectEnd(text: string, start: number): number {
   let depth = 0
   let inString = false
   let escaped = false
@@ -26,7 +20,6 @@ function balancedObjectAt(text: string, start: number): string | null {
       continue
     }
     if (ch === '\\') {
-      // Nur innerhalb einer Zeichenkette hat der Backslash Bedeutung.
       if (inString) escaped = true
       continue
     }
@@ -39,10 +32,53 @@ function balancedObjectAt(text: string, start: number): string | null {
     if (ch === '{') depth++
     else if (ch === '}') {
       depth--
-      if (depth === 0) return text.slice(start, i + 1)
+      if (depth === 0) return i + 1
     }
   }
-  return null
+  return -1
+}
+
+/** Findet nur Top-Level-Objekte (ohne O(K^2)-Scan verschachtelter Unterobjekte). */
+function collectTopLevelObjects(text: string): string[] {
+  const objects: string[] = []
+  let i = 0
+  while (i < text.length) {
+    const open = text.indexOf('{', i)
+    if (open === -1) break
+    const end = balancedObjectEnd(text, open)
+    if (end !== -1) {
+      if (end - open > 2) {
+        objects.push(text.slice(open, end))
+      }
+      i = end
+    } else {
+      i = open + 1
+    }
+  }
+  return objects
+}
+
+/** Lazy-Generator: eingezaeunte Bloecke zuerst, nackte Objekte nur bei Bedarf. */
+function* iterateJsonCandidates(text: string): Generator<string> {
+  const seen = new Set<string>()
+
+  const fenced = [...text.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)]
+  for (let i = fenced.length - 1; i >= 0; i--) {
+    const body = fenced[i][1].trim()
+    if (body.startsWith('{') && !seen.has(body)) {
+      seen.add(body)
+      yield body
+    }
+  }
+
+  const bare = collectTopLevelObjects(text)
+  for (let i = bare.length - 1; i >= 0; i--) {
+    const body = bare[i]
+    if (!seen.has(body)) {
+      seen.add(body)
+      yield body
+    }
+  }
 }
 
 /**
@@ -50,25 +86,30 @@ function balancedObjectAt(text: string, start: number): string | null {
  * sie geprueft werden sollen.
  */
 export function jsonCandidates(text: string): string[] {
-  const candidates: string[] = []
+  return [...iterateJsonCandidates(text)]
+}
 
-  const fenced = [...text.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)]
-  for (let i = fenced.length - 1; i >= 0; i--) {
-    const body = fenced[i][1].trim()
-    if (body.startsWith('{')) candidates.push(body)
+/** Parst JSON und toleriert gelegentliche Trailing Commas kleiner Modelle. */
+export function parseJsonLenient(raw: string): Record<string, unknown> | null {
+  try {
+    const parsed = JSON.parse(raw)
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>
+    }
+  } catch {
+    try {
+      const repaired = raw.replace(/,\s*([}\]])/g, '$1')
+      if (repaired !== raw) {
+        const parsed = JSON.parse(repaired)
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          return parsed as Record<string, unknown>
+        }
+      }
+    } catch {
+      /* kein gueltiges JSON */
+    }
   }
-
-  // Nackte Objekte - von hinten, aus demselben Grund.
-  const starts: number[] = []
-  for (let i = 0; i < text.length; i++) {
-    if (text[i] === '{') starts.push(i)
-  }
-  for (let i = starts.length - 1; i >= 0; i--) {
-    const body = balancedObjectAt(text, starts[i])
-    if (body && body.length > 2 && !candidates.includes(body)) candidates.push(body)
-  }
-
-  return candidates
+  return null
 }
 
 /**
@@ -81,13 +122,9 @@ export function findJson<T extends Record<string, unknown>>(
   text: string,
   isValid: (candidate: Record<string, unknown>) => boolean
 ): T | null {
-  for (const raw of jsonCandidates(text)) {
-    try {
-      const parsed = JSON.parse(raw) as Record<string, unknown>
-      if (parsed && typeof parsed === 'object' && isValid(parsed)) return parsed as T
-    } catch {
-      // Kein gueltiges JSON - naechster Kandidat.
-    }
+  for (const raw of iterateJsonCandidates(text)) {
+    const parsed = parseJsonLenient(raw)
+    if (parsed && isValid(parsed)) return parsed as T
   }
   return null
 }

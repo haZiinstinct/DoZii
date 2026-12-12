@@ -19,7 +19,7 @@ function writeWorkbook(name: string, sheets: Record<string, unknown[][]>): strin
 }
 
 describe('extractXlsx', () => {
-  it('liefert je Blatt eine Ueberschrift und CSV', () => {
+  it('liefert je Blatt eine Ueberschrift und CSV', async () => {
     const path = writeWorkbook('a.xlsx', {
       Kosten: [
         ['Posten', 'Betrag'],
@@ -27,24 +27,24 @@ describe('extractXlsx', () => {
       ],
       Leer: [[]]
     })
-    const result = extractXlsx(path)
+    const result = await extractXlsx(path)
     expect(result.sheetCount).toBe(2)
     expect(result.text).toBe('--- Kosten ---\nPosten,Betrag\nMiete,850')
   })
 
-  it('verschmutzt keine Prototypen ueber Zellinhalte oder Blattnamen', () => {
+  it('verschmutzt keine Prototypen ueber Zellinhalte oder Blattnamen', async () => {
     const path = writeWorkbook('b.xlsx', {
       __proto__: [['polluted', 'yes']],
       constructor: [['prototype', 'x']]
     })
-    extractXlsx(path)
+    await extractXlsx(path)
     expect(({} as Record<string, unknown>).polluted).toBeUndefined()
     expect(({} as Record<string, unknown>).prototype).toBeUndefined()
   })
 
-  it('meldet eine kaputte Datei verstaendlich', () => {
+  it('meldet eine kaputte Datei verstaendlich', async () => {
     const path = join(dir, 'kaputt.xlsx')
     writeFileSync(path, 'kein Excel')
-    expect(() => extractXlsx(path)).toThrow(/konnte nicht gelesen werden/)
+    await expect(extractXlsx(path)).rejects.toThrow(/konnte nicht gelesen werden/)
   })
 })

@@ -293,4 +293,34 @@ Kurzfassung.
     expect(parsePlainLanguage(ohneWichtigstes)).toBeNull()
     expect(parsePlainLanguage(ohneWorumGehtEs)).toBeNull()
   })
+
+  it('prueft Zahlen, Daten und Fristen gegen den Dokumenttext und markiert Halluzinationen', () => {
+    const doc =
+      'Finanzamt Berlin\nBescheid vom 10.03.2026\nForderung: 240,00 EUR\nBitte zahlen Sie bis zum 10.04.2026.'
+    const md = `## Das Wichtigste
+Du musst 240 EUR zahlen.
+
+## Dringlichkeit
+**Stufe:** nicht hoch
+**Grund:** Noch vier Wochen Zeit.
+
+## Worum geht es
+Steuerforderung.
+
+## Was du tun kannst
+- [ ] Betrag überweisen (bis: 10.04.2026)
+- [ ] Widerspruch prüfen (bis: 31.12.2029)
+
+## Wichtige Zahlen und Daten
+- **Betrag:** 240,00 EUR
+- **Falsche Gebühr:** 999,00 EUR`
+    const result = parsePlainLanguage(md, doc)
+    expect(result).not.toBeNull()
+    expect(result!.urgency).toBe('low')
+    expect(result!.facts[0].verified).toBe(true)
+    expect(result!.facts[1].verified).toBe(false)
+    expect(result!.unverifiedFactCount).toBe(2)
+    expect(result!.actions[0].deadlineVerified).toBe(true)
+    expect(result!.actions[1].deadlineVerified).toBe(false)
+  })
 })

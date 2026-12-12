@@ -51,16 +51,27 @@ const LATIN1_CHARSETS = new Set([
   'iso_8859-1',
   'latin1',
   'l1',
-  'iso-8859-15',
-  'iso8859-15',
-  'latin9',
   'windows-1252',
   'cp1252',
   'cp-1252',
   'win-1252'
 ])
 
-/** Nur die Entities, die in echten Mails vorkommen - kein vollstaendiger Katalog. */
+const LATIN9_CHARSETS = new Set(['iso-8859-15', 'iso8859-15', 'iso_8859-15', 'latin9', 'l9'])
+
+/** Abweichungen von ISO-8859-15 (Latin-9) gegenueber ISO-8859-1 (insb. 0xA4 = Euro). */
+const LATIN9_OVERRIDES: Readonly<Record<number, number>> = {
+  0xa4: 0x20ac, // €
+  0xa6: 0x0160, // Š
+  0xa8: 0x0161, // š
+  0xb4: 0x017d, // Ž
+  0xb8: 0x017e, // ž
+  0xbc: 0x0152, // Œ
+  0xbd: 0x0153, // œ
+  0xbe: 0x0178 // Ÿ
+}
+
+/** Gaengige Entities aus Behoerden- und Geschaeftsmails. */
 const HTML_ENTITIES: Record<string, string> = {
   amp: '&',
   lt: '<',
@@ -70,6 +81,21 @@ const HTML_ENTITIES: Record<string, string> = {
   nbsp: ' ',
   shy: '',
   euro: '€',
+  sect: '§',
+  deg: '°',
+  copy: '©',
+  reg: '®',
+  ndash: '–',
+  mdash: '—',
+  hellip: '…',
+  bdquo: '„',
+  ldquo: '“',
+  rdquo: '”',
+  sbquo: '‚',
+  lsquo: '‘',
+  rsquo: '’',
+  laquo: '«',
+  raquo: '»',
   auml: 'ä',
   ouml: 'ö',
   uuml: 'ü',
@@ -108,6 +134,20 @@ function decodeCp1252(bytes: Uint8Array): string {
   return start === 0 ? latin1 : out + latin1.slice(start)
 }
 
+function decodeLatin9(bytes: Uint8Array): string {
+  const latin1 = Buffer.from(bytes).toString('latin1')
+  let out = ''
+  let start = 0
+  for (let i = 0; i < latin1.length; i++) {
+    const code = latin1.charCodeAt(i)
+    const mapped = LATIN9_OVERRIDES[code]
+    if (mapped === undefined) continue
+    out += latin1.slice(start, i) + String.fromCharCode(mapped)
+    start = i + 1
+  }
+  return start === 0 ? latin1 : out + latin1.slice(start)
+}
+
 function looksMisdecoded(text: string): boolean {
   let bad = 0
   for (let i = 0; i < text.length; i++) {
@@ -120,17 +160,24 @@ function looksMisdecoded(text: string): boolean {
 }
 
 /**
- * Bytes in Text wandeln. Latin1-artige Charsets werden direkt ueber die
- * Windows-1252-Tabelle gelesen; sonst wird UTF-8 versucht und bei gehaeuften
- * Ersatzzeichen doch auf Windows-1252 zurueckgefallen - auch wenn der Header
- * UTF-8 behauptet, denn deutsche Amtspost ist oft falsch deklariert.
- *
- * Wird auch vom Text-Extraktor fuer .txt/.md genutzt, damit die Heuristik nur
- * einmal existiert.
+ * Bytes in Text wandeln. Latin1/Windows-1252 und ISO-8859-15 werden exakt
+ * dekodiert; andere bekannte Charsets (z.B. windows-1251, iso-8859-2) ueber
+ * TextDecoder. Sonst wird UTF-8 versucht und bei Ersatzzeichen auf Windows-1252
+ * zurueckgefallen - deutsche Amtspost ist oft falsch deklariert.
  */
 export function decodeTextBytes(bytes: Uint8Array, charset?: string | null): string {
   const cs = normalizeCharset(charset)
-  if (cs !== null && LATIN1_CHARSETS.has(cs)) return decodeCp1252(bytes)
+  if (cs !== null) {
+    if (LATIN9_CHARSETS.has(cs)) return decodeLatin9(bytes)
+    if (LATIN1_CHARSETS.has(cs)) return decodeCp1252(bytes)
+    if (cs !== 'utf-8' && cs !== 'utf8' && cs !== 'us-ascii' && cs !== 'ascii') {
+      try {
+        return new TextDecoder(cs, { fatal: true }).decode(bytes)
+      } catch {
+        // Unbekanntes oder nicht strikt passendes Charset -> UTF-8/CP1252-Fallback
+      }
+    }
+  }
   const asUtf8 = Buffer.from(bytes).toString('utf8')
   return looksMisdecoded(asUtf8) ? decodeCp1252(bytes) : asUtf8
 }
@@ -149,7 +196,15 @@ function base64ToBytes(data: string): Uint8Array {
  * Quoted-Printable nach Bytes. `underscoreAsSpace` gilt nur fuer die
  * Q-Variante in Headern (RFC 2047).
  */
-function qpToBytes(input: string, underscoreAsSpace: boolean): Uint8Array {
+function qpToBytes(
+  input: string,
+  underscoreAsSpace: boolean,
+  rawByteString = false,
+  charset?: string | null
+): Uint8Array {
+  const cs = normalizeCharset(charset)
+  const singleByteCharset =
+    rawByteString || (cs !== null && (LATIN1_CHARSETS.has(cs) || LATIN9_CHARSETS.has(cs)))
   const out: number[] = []
   for (let i = 0; i < input.length; i++) {
     const ch = input[i]
@@ -176,11 +231,12 @@ function qpToBytes(input: string, underscoreAsSpace: boolean): Uint8Array {
       continue
     }
     const code = input.charCodeAt(i)
-    if (code < 256) {
+    if (code < 128 || (singleByteCharset && code < 256)) {
       out.push(code)
       continue
     }
-    // Nicht-Latin1 ist in QP regelwidrig - als UTF-8 durchreichen.
+    // Literale Nicht-ASCII-Zeichen (z.B. ä/ö/ü/§ in einem UTF-8-QP-String) als
+    // UTF-8-Bytes kodieren, damit sie neben =C3=XX nicht als kaputtes UTF-8 gelten.
     const utf8 = Buffer.from(ch, 'utf8')
     for (let k = 0; k < utf8.length; k++) out.push(utf8[k])
   }
@@ -200,7 +256,8 @@ function decodeEncodedWords(value: string): string {
   const joined = value.replace(/\?=\s+=\?/g, '?==?')
   return joined.replace(ENCODED_WORD_RE, (match, charset: string, enc: string, data: string) => {
     try {
-      const bytes = enc.toLowerCase() === 'b' ? base64ToBytes(data) : qpToBytes(data, true)
+      const bytes =
+        enc.toLowerCase() === 'b' ? base64ToBytes(data) : qpToBytes(data, true, false, charset)
       return decodeTextBytes(bytes, charset)
     } catch {
       return match
@@ -238,16 +295,39 @@ function parseHeaders(headerBlock: string): Map<string, string> {
   return map
 }
 
-function headerValue(headers: Map<string, string>, name: string): string | null {
+function headerValue(
+  headers: Map<string, string>,
+  name: string,
+  rawByteString: boolean
+): string | null {
   const raw = headers.get(name)
   if (!raw) return null
-  return decodeEncodedWords(raw).trim() || null
+  const text = rawByteString ? decodeTextBytes(new Uint8Array(Buffer.from(raw, 'latin1'))) : raw
+  return decodeEncodedWords(text).trim() || null
 }
 
 interface ContentType {
   type: string
   charset: string | null
   boundary: string | null
+}
+
+/** Zerlegt Content-Type-Parameter an ';', aber NICHT innerhalb von Anfuehrungszeichen. */
+function splitHeaderParams(value: string): string[] {
+  const out: string[] = []
+  let start = 0
+  let inQuotes = false
+  for (let i = 0; i < value.length; i++) {
+    const ch = value[i]
+    if (ch === '"' && value[i - 1] !== '\\') {
+      inQuotes = !inQuotes
+    } else if (ch === ';' && !inQuotes) {
+      out.push(value.slice(start, i))
+      start = i + 1
+    }
+  }
+  out.push(value.slice(start))
+  return out
 }
 
 function readParam(parts: string[], name: string): string | null {
@@ -265,7 +345,7 @@ function readParam(parts: string[], name: string): string | null {
 
 function parseContentType(value: string | undefined): ContentType {
   if (!value) return { type: '', charset: null, boundary: null }
-  const parts = value.split(';')
+  const parts = splitHeaderParams(value)
   const rest = parts.slice(1)
   return {
     type: parts[0].trim().toLowerCase(),
@@ -304,7 +384,7 @@ function collapseBlankLines(text: string): string {
 function htmlToText(html: string): string {
   const stripped = html
     .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/gi, '')
+    .replace(/<(head|script|style)\b[\s\S]*?<\/\1\s*>/gi, '')
   const withBreaks = stripped
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/td\s*>/gi, '\t')
@@ -336,59 +416,113 @@ function splitMessage(raw: string): { headerBlock: string; body: string } {
   return { headerBlock: raw.slice(0, sep), body: raw.slice(sep + 2) }
 }
 
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
 function splitParts(body: string, boundary: string): string[] {
-  const segments = body.split(`--${boundary}`)
+  // Zeilenverankerte Trennung: vermeidet Kollisionen zwischen Praefix-Boundaries
+  // ("--part" vs. "--part_inner") und zufaelligen Treffern mitten im Text.
+  const re = new RegExp(`(?:^|\\n)--${escapeRegExp(boundary)}(--)?[ \\t]*(?=\\n|$)`, 'g')
   const parts: string[] = []
-  // Segment 0 ist die Preamble; '--' direkt nach der Boundary ist die Schlussmarke.
-  for (let i = 1; i < segments.length && parts.length < MAX_PARTS_PER_LEVEL; i++) {
-    const seg = segments[i]
-    if (seg.startsWith('--')) break
-    parts.push(seg.replace(/^[^\n]*\n/, ''))
+  let contentStart = -1
+
+  for (const match of body.matchAll(re)) {
+    const matchIndex = match.index ?? 0
+    if (contentStart !== -1) {
+      parts.push(body.slice(contentStart, matchIndex))
+      if (parts.length >= MAX_PARTS_PER_LEVEL) break
+    }
+    if (match[1] === '--') {
+      contentStart = -1
+      break
+    }
+    const afterMatch = matchIndex + match[0].length
+    contentStart = body[afterMatch] === '\n' ? afterMatch + 1 : afterMatch
+  }
+  if (contentStart !== -1 && parts.length < MAX_PARTS_PER_LEVEL) {
+    parts.push(body.slice(contentStart))
   }
   return parts
 }
 
-function pickBest(parts: PartText[]): PartText {
-  let plain: string | null = null
-  let html: string | null = null
-  for (const part of parts) {
-    if (plain === null && part.plain !== null && part.plain.trim() !== '') plain = part.plain
-    if (html === null && part.html !== null && part.html.trim() !== '') html = part.html
+function pickBest(parts: PartText[], isAlternative: boolean): PartText {
+  if (isAlternative) {
+    let plain: string | null = null
+    let html: string | null = null
+    for (const part of parts) {
+      if (plain === null && part.plain !== null && part.plain.trim() !== '') plain = part.plain
+      if (html === null && part.html !== null && part.html.trim() !== '') html = part.html
+    }
+    return { plain, html }
   }
-  return { plain, html }
+  // Bei multipart/mixed oder multipart/related: alle Inline-Textteile in
+  // Reihenfolge zusammenfuegen (z.B. Apple Mail: Text + Inline-Bild + Text,
+  // oder text/plain-Nachricht + text/html-Signatur/Anhangshinweis).
+  const chunks: string[] = []
+  for (const part of parts) {
+    const chosen = part.plain !== null && part.plain.trim() !== '' ? part.plain : part.html
+    if (chosen !== null && chosen.trim() !== '') chunks.push(chosen.trim())
+  }
+  return {
+    plain: chunks.length > 0 ? chunks.join('\n\n') : null,
+    html: null
+  }
 }
 
-function decodeBody(body: string, encoding: string | undefined, charset: string | null): string {
+function decodeBody(
+  body: string,
+  encoding: string | undefined,
+  charset: string | null,
+  rawByteString: boolean
+): string {
   const enc = (encoding ?? '').trim().toLowerCase()
   if (enc === 'base64') return decodeTextBytes(base64ToBytes(body), charset)
-  if (enc === 'quoted-printable') return decodeTextBytes(qpToBytes(body, false), charset)
-  // 7bit/8bit/binary/unbekannt: der Text steht bereits lesbar da.
+  if (enc === 'quoted-printable') {
+    return decodeTextBytes(qpToBytes(body, false, rawByteString, charset), charset)
+  }
+  // 7bit/8bit/binary: bei Byte-Eingabe jetzt pro MIME-Teil mit eigenem Charset dekodieren.
+  if (rawByteString) {
+    return decodeTextBytes(new Uint8Array(Buffer.from(body, 'latin1')), charset)
+  }
   return body
 }
 
-function bodyText(headers: Map<string, string>, body: string, depth: number): PartText {
+function bodyText(
+  headers: Map<string, string>,
+  body: string,
+  depth: number,
+  rawByteString: boolean
+): PartText {
   const ct = parseContentType(headers.get('content-type'))
 
   if (ct.type.startsWith('multipart/')) {
     if (!ct.boundary || depth >= MAX_MULTIPART_DEPTH) return EMPTY_PART
-    return pickBest(splitParts(body, ct.boundary).map((p) => extractPart(p, depth + 1)))
+    const isAlternative = ct.type === 'multipart/alternative'
+    return pickBest(
+      splitParts(body, ct.boundary).map((p) => extractPart(p, depth + 1, rawByteString)),
+      isAlternative
+    )
   }
 
-  const text = decodeBody(body, headers.get('content-transfer-encoding'), ct.charset)
+  // Nur text/plain (oder fehlender Content-Type) und text/html auswerten;
+  // text/calendar, text/xml oder text/css duerfen nicht text/html verdraengen.
+  if (ct.type !== '' && ct.type !== 'text/plain' && ct.type !== 'text/html') {
+    return EMPTY_PART
+  }
+  const text = decodeBody(body, headers.get('content-transfer-encoding'), ct.charset, rawByteString)
   if (ct.type === 'text/html') return { plain: null, html: htmlToText(text) }
-  // Fehlender Content-Type heisst laut RFC text/plain.
-  if (ct.type === '' || ct.type.startsWith('text/')) return { plain: text, html: null }
-  return EMPTY_PART
+  return { plain: text, html: null }
 }
 
-function extractPart(rawPart: string, depth: number): PartText {
+function extractPart(rawPart: string, depth: number, rawByteString: boolean): PartText {
   const { headerBlock, body } = splitMessage(rawPart)
   const headers = parseHeaders(headerBlock)
   // Anhaenge interessieren nicht - importiert wird der Mailtext.
   if ((headers.get('content-disposition') ?? '').trim().toLowerCase().startsWith('attachment')) {
     return EMPTY_PART
   }
-  return bodyText(headers, body, depth)
+  return bodyText(headers, body, depth, rawByteString)
 }
 
 // ============================================================================
@@ -410,36 +544,63 @@ function buildHeaderBlock(
 }
 
 /**
- * Zerlegt eine .eml-Datei. `body` traegt eine kompakte deutsche Kopfzeile
- * (Von/An/Datum/Betreff) vor dem eigentlichen Text, damit das Modell den
- * Kontext hat, ohne die Header separat durchreichen zu muessen.
+ * Zerlegt eine .eml-Datei (Rohtext oder rohe Bytes). `body` traegt eine
+ * kompakte deutsche Kopfzeile (Von/An/Datum/Betreff) vor dem eigentlichen
+ * Text, damit das Modell den Kontext hat, ohne die Header separat durchreichen
+ * zu muessen.
  */
-export function parseEml(raw: string): ParsedEmail {
-  if (typeof raw !== 'string' || raw.trim() === '') {
-    return { from: null, to: null, subject: null, date: null, body: '' }
+export function parseEml(raw: string | Uint8Array): ParsedEmail {
+  const rawByteString = raw instanceof Uint8Array
+  let source: string
+  if (rawByteString) {
+    if (raw.byteLength === 0) {
+      return { from: null, to: null, subject: null, date: null, body: '' }
+    }
+    // Optionales UTF-8-BOM am Dateianfang abstreifen, sonst beginnt die erste Headerzeile nicht mit [A-Za-z].
+    const slice =
+      raw.byteLength >= 3 && raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf
+        ? raw.subarray(3)
+        : raw
+    source = Buffer.from(slice).toString('latin1')
+  } else {
+    if (typeof raw !== 'string' || raw.trim() === '') {
+      return { from: null, to: null, subject: null, date: null, body: '' }
+    }
+    source = raw
   }
 
-  const normalized = raw.replace(/\r\n?/g, '\n')
+  const normalized = source.replace(/\r\n?/g, '\n')
 
   try {
     const { headerBlock, body } = splitMessage(normalized)
     const headers = parseHeaders(headerBlock)
-    const from = headerValue(headers, 'from')
-    const to = headerValue(headers, 'to')
-    const subject = headerValue(headers, 'subject')
-    const date = headerValue(headers, 'date')
+    const from = headerValue(headers, 'from', rawByteString)
+    const to = headerValue(headers, 'to', rawByteString)
+    const subject = headerValue(headers, 'subject', rawByteString)
+    const date = headerValue(headers, 'date', rawByteString)
 
-    const picked = bodyText(headers, body, 0)
+    const picked = bodyText(headers, body, 0, rawByteString)
     const head = buildHeaderBlock(from, to, date, subject)
 
     let text = (picked.plain ?? picked.html ?? '').trim()
     // Nichts Brauchbares gefunden: lieber Rohtext zeigen als eine leere Ansicht.
-    if (text === '') text = body.trim()
-    if (text === '' && head === '') text = normalized.trim()
+    if (text === '') {
+      text = rawByteString
+        ? decodeTextBytes(new Uint8Array(Buffer.from(body, 'latin1'))).trim()
+        : body.trim()
+    }
+    if (text === '' && head === '') {
+      text = rawByteString
+        ? decodeTextBytes(new Uint8Array(Buffer.from(normalized, 'latin1'))).trim()
+        : normalized.trim()
+    }
 
     const composed = head === '' ? text : text === '' ? head : `${head}\n\n${text}`
     return { from, to, subject, date, body: composed }
   } catch {
-    return { from: null, to: null, subject: null, date: null, body: normalized.trim() }
+    const fallback = rawByteString
+      ? decodeTextBytes(new Uint8Array(Buffer.from(normalized, 'latin1'))).trim()
+      : normalized.trim()
+    return { from: null, to: null, subject: null, date: null, body: fallback }
   }
 }

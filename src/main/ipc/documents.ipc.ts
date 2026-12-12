@@ -11,7 +11,10 @@ import {
   reImportDocument
 } from '../services/document-store.service'
 import { generateFirstImpression, getFirstImpression } from '../services/first-impression.service'
-import { getSelectedModel } from './analysis.ipc'
+import {
+  hasForegroundStreams,
+  waitForIdleForegroundStreams
+} from '../services/ollama-client.service'
 import { resolveActiveModel } from '../services/model-resolver.service'
 import { logger } from '../services/logger.service'
 import { SUPPORTED_EXTENSION_SET, DIALOG_EXTENSIONS } from '@shared/file-types'
@@ -27,28 +30,47 @@ import type { TextImportPayload } from '@shared/types'
  * Fehler sind hier nie fatal - im schlimmsten Fall gibt es eben keinen
  * Ersteindruck und der Nutzer waehlt den Modus selbst.
  */
-async function generateFirstImpressionInBackground(
-  documentId: string,
-  win: BrowserWindow | null
-): Promise<void> {
-  try {
-    const resolution = await resolveActiveModel()
-    if (resolution.kind !== 'ok') {
-      logger.info('documents.ipc', 'Kein Modell fuer den Ersteindruck verfuegbar', {
-        documentId,
-        reason: resolution.kind
-      })
-      return
-    }
-    const impression = await generateFirstImpression(documentId, resolution.model)
-    if (impression && win && !win.isDestroyed()) {
-      win.webContents.send('documents:firstImpression', impression)
-    }
-  } catch (err) {
-    logger.warn('documents.ipc', 'Ersteindruck fehlgeschlagen', {
-      documentId,
-      error: err instanceof Error ? err.message : String(err)
+/**
+ * Sequenzielle Warteschlange fuer Hintergrund-Ersteindruecke: beim Ordner-Import
+ * werden sonst 20 Ollama-Requests gleichzeitig losgetreten und blockieren
+ * den eigentlichen Analyse-Start.
+ */
+let impressionQueue: Promise<void> = Promise.resolve()
+
+function generateFirstImpressionInBackground(documentId: string, win: BrowserWindow | null): void {
+  impressionQueue = impressionQueue
+    .then(async () => {
+      // Interaktive Analysen/Chats haben immer Vorrang auf der GPU.
+      while (hasForegroundStreams()) {
+        await waitForIdleForegroundStreams()
+        await new Promise((r) => setTimeout(r, 150))
+      }
+      const resolution = await resolveActiveModel()
+      if (resolution.kind !== 'ok') {
+        logger.info('documents.ipc', 'Kein Modell fuer den Ersteindruck verfuegbar', {
+          documentId,
+          reason: resolution.kind
+        })
+        return
+      }
+      const impression = await generateFirstImpression(documentId, resolution.model)
+      if (impression && win && !win.isDestroyed()) {
+        win.webContents.send('documents:firstImpression', impression)
+      }
     })
+    .catch((err) => {
+      logger.warn('documents.ipc', 'Ersteindruck fehlgeschlagen', {
+        documentId,
+        error: err instanceof Error ? err.message : String(err)
+      })
+    })
+}
+
+function notifyDeadlinesUpdated(documentId: string): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) {
+      win.webContents.send('deadlines:updated', { documentId })
+    }
   }
 }
 
@@ -64,13 +86,14 @@ export function registerDocumentsIpc(): void {
   })
 
   // Bulk import: shallow scan, non-recursive.
-  ipcMain.handle('documents:openDirectoryDialog', async (event) => {
+  // Gibt `null` bei Abbruch zurueck (unterscheidbar von leerem Ordner `[]`).
+  ipcMain.handle('documents:openDirectoryDialog', async (event): Promise<string[] | null> => {
     const win = BrowserWindow.fromWebContents(event.sender)
-    if (!win) return []
+    if (!win) return null
     const result = await dialog.showOpenDialog(win, {
       properties: ['openDirectory']
     })
-    if (result.canceled || result.filePaths.length === 0) return []
+    if (result.canceled || result.filePaths.length === 0) return null
 
     const dir = result.filePaths[0]
     try {
@@ -80,14 +103,12 @@ export function registerDocumentsIpc(): void {
         .map((e) => join(dir, e.name))
         .filter((p) => SUPPORTED_EXTENSION_SET.has(extname(p).toLowerCase()))
       logger.info('documents.ipc', 'Directory scan for bulk import', {
-        dir,
         totalEntries: entries.length,
         matchedFiles: files.length
       })
       return files
     } catch (err) {
       logger.error('documents.ipc', 'Directory scan failed', {
-        dir,
         error: err instanceof Error ? err.message : String(err)
       })
       return []
@@ -106,7 +127,8 @@ export function registerDocumentsIpc(): void {
       throw new Error('Datei nicht gefunden oder kein regulärer Dateityp')
     }
 
-    logger.info('documents.ipc', 'Importing document', { filePath: normalizedPath })
+    const ext = extname(normalizedPath).toLowerCase()
+    logger.info('documents.ipc', 'Importing document', { ext, fileSize: fileInfo.size })
     // Bei gescannten PDFs laeuft OCR ueber viele Seiten - der Renderer bekommt
     // Zwischenstaende, damit der Import nicht wie ein Haenger aussieht.
     const win = BrowserWindow.fromWebContents(event.sender)
@@ -120,16 +142,16 @@ export function registerDocumentsIpc(): void {
 
       logger.info('documents.ipc', 'Document imported', {
         id: doc.id,
-        filename: doc.filename,
+        ext,
         wordCount: doc.wordCount,
         pageCount: doc.pageCount
       })
-      void generateFirstImpressionInBackground(doc.id, win)
+      generateFirstImpressionInBackground(doc.id, win)
       return doc
     } catch (err) {
       logger.error('documents.ipc', 'Document import failed', {
-        filePath,
-        error: err instanceof Error ? { message: err.message, stack: err.stack } : err
+        ext,
+        error: err instanceof Error ? err.message : String(err)
       })
       throw err
     }
@@ -153,7 +175,7 @@ export function registerDocumentsIpc(): void {
     }
     const title = typeof payload.title === 'string' ? payload.title.slice(0, 200) : undefined
     const doc = await importTextDocument({ text, title })
-    void generateFirstImpressionInBackground(doc.id, BrowserWindow.fromWebContents(event.sender))
+    generateFirstImpressionInBackground(doc.id, BrowserWindow.fromWebContents(event.sender))
     return doc
   })
 
@@ -175,6 +197,7 @@ export function registerDocumentsIpc(): void {
     if (!isValidId(id)) throw new Error('Ungültige Dokument-ID')
     logger.info('documents.ipc', 'Deleting document', { id })
     await deleteDocument(id)
+    notifyDeadlinesUpdated(id)
   })
 
   ipcMain.handle('documents:getFirstImpression', (_event, id: string) => {
@@ -184,26 +207,36 @@ export function registerDocumentsIpc(): void {
 
   ipcMain.handle('documents:generateFirstImpression', async (_event, id: string) => {
     if (!isValidId(id)) return null
-    const model = getSelectedModel()
-    if (!model) {
-      logger.warn('documents.ipc', 'First impression requested but no model selected', { id })
+    const resolution = await resolveActiveModel()
+    if (resolution.kind !== 'ok') {
+      logger.warn('documents.ipc', 'First impression requested but no model available', {
+        id,
+        reason: resolution.kind
+      })
       return null
     }
-    return generateFirstImpression(id, model)
+    return generateFirstImpression(id, resolution.model)
   })
 
-  ipcMain.handle('documents:reImport', async (_event, id: string) => {
+  ipcMain.handle('documents:reImport', async (event, id: string) => {
     if (!isValidId(id)) return { ok: false, error: 'Ungültige Dokument-ID' }
     logger.info('documents.ipc', 'Re-importing document', { id })
+    const win = BrowserWindow.fromWebContents(event.sender)
+    const onProgress = (page: number, total: number): void => {
+      if (win && !win.isDestroyed()) {
+        win.webContents.send('documents:importProgress', { page, total })
+      }
+    }
     try {
-      const doc = await reImportDocument(id)
+      const doc = await reImportDocument(id, onProgress)
+      notifyDeadlinesUpdated(id)
+      generateFirstImpressionInBackground(doc.id, win)
       return { ok: true, doc }
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Re-Import fehlgeschlagen'
       logger.error('documents.ipc', 'Re-import failed', {
         id,
-        error: message,
-        stack: err instanceof Error ? err.stack : undefined
+        error: message
       })
       return { ok: false, error: message }
     }

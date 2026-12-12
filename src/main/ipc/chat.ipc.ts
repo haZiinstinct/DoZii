@@ -19,7 +19,7 @@ export function registerChatIpc(): void {
       }
 
       if (!isValidId(documentId) || !isValidId(runId) || typeof userMessage !== 'string') {
-        logger.warn('chat.ipc', 'Invalid chat request rejected', { documentId })
+        logger.warn('chat.ipc', 'Invalid chat request rejected')
         send('chat:error', 'Ungültige Chat-Anfrage')
         return null
       }
@@ -28,20 +28,20 @@ export function registerChatIpc(): void {
         return null
       }
 
-      const resolution = await resolveActiveModel()
-      if (resolution.kind !== 'ok') {
-        logger.warn('chat.ipc', 'Cannot send chat: ' + resolution.kind, { documentId })
-        send('chat:error', resolution.message)
-        return null
-      }
-      const model = resolution.model
-
       try {
-        const result = await withRun('chat', runId, () =>
-          sendChatMessage(documentId, userMessage, model, win)
-        )
-        send('chat:complete', result)
-        return result
+        const outcome = await withRun('chat', runId, async () => {
+          const resolution = await resolveActiveModel()
+          if (resolution.kind !== 'ok') {
+            logger.warn('chat.ipc', 'Cannot send chat: ' + resolution.kind, { documentId })
+            send('chat:error', resolution.message)
+            return { failed: true as const, message: null }
+          }
+          const message = await sendChatMessage(documentId, userMessage, resolution.model, win)
+          return { failed: false as const, message }
+        })
+        if (outcome.failed) return null
+        send('chat:complete', outcome.message)
+        return outcome.message
       } catch (err) {
         const raw = err instanceof Error ? err.message : 'Chat fehlgeschlagen'
         const userFacing = friendlyError(raw)

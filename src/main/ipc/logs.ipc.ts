@@ -17,7 +17,9 @@ export function registerLogsIpc(): void {
     'logs:write',
     (_event, level: unknown, source: unknown, message: unknown, meta?: unknown) => {
       if (!isValidLevel(level)) {
-        logger.warn('logs.ipc', 'Received invalid log level from renderer', { level })
+        logger.warn('logs.ipc', 'Received invalid log level from renderer', {
+          levelType: typeof level
+        })
         return
       }
       if (typeof source !== 'string' || typeof message !== 'string') {
