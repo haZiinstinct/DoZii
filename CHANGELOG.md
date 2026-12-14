@@ -5,6 +5,25 @@ Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1
 
 ## [Unveröffentlicht]
 
+## [1.5.1] – 2026-12-14
+
+Fullstack-Audit, Stabilitätsfixes und deutliche Performance-Optimierungen über Backend, Fachlogik und Oberfläche.
+
+### Behoben
+
+- **OCR in gebauten Apps repariert**: `tesseract.js` wird nicht mehr in den Main-Bundle eingepackt (`worker_threads`-Pfad + `asarUnpack`), nutzt `gzip: false` für die gebündelten `.traineddata`-Dateien und schützt parallele Scans über eine Sprach-Queue sowie ein 3-Minuten-Idle-Cleanup (gibt 150–300 MB WASM-RAM wieder frei).
+- **Nachgespräch bei langen Dokumenten (>8 KB)**: Der Chat-Verlauf wird nicht mehr durch die Dokumentlänge aus dem Kontextfenster verdrängt; System-Prompt, Kontextfenster und atomare Speicherung wurden gehärtet.
+- **Modellstärken & Fettschrift**: Modellbeschreibungen in den Einstellungen erscheinen wieder vollständig (`i18next` `nsSeparator: false`), Fettschrift rendert wieder sauber (fehlerhafte 600/700-`@font-face`-Zuordnungen entfernt), Light- und High-Contrast-Theme erfüllen WCAG AA.
+- **Hardware-Erkennung (Windows, AMD & Apple Silicon)**: Windows-Registry-`REG_BINARY`-Werte werden korrekt ausgelesen, diskrete GPUs gegenüber iGPUs/APUs bevorzugt, `rocm-smi`-CSV-Spalte korrigiert und Apple-Silicon-GPUs unterstützt.
+- **PDF-Export ohne 2-MB-Limit**: Export läuft über ein ephemeres In-Memory-Protokoll (`dozii-pdf://`) ohne temporäre Dateien auf der Festplatte, streift `<think>`-Blöcke ab und schwärzt bei aktivierter Schwärzung auch Dokumenttitel und Dateinamen.
+- **Fristen, Klausel-Radar, Zeugnis & Schwärzung**: Bekanntgabefiktion (+4 Tage) verschiebt Wochenend-/Feiertags-Zugang nach § 108 Abs. 3 AO auf den nächsten Werktag; Steuer-/Jobcenterbescheide werden nicht als Arbeitsrecht fehlklassifiziert; Fehlalarme im Klausel-Radar (z. B. gesetzliche Haftungsvorbehalte, Verneinungen) behoben; Schwärzung erfasst nun auch Rufnummern hinter „Telefonnummer:“/„Rufnummer:“ sowie BG-Nummern und Kassenzeichen; EML-Import dekodiert MIME-Charsets bytegenau (inkl. ISO-8859-15 `€`).
+- **Umlaut-Suche & Oberfläche**: SQLite nutzt Unicode-`u_lower()` für case-insensitive Suche (z. B. `änderungen` findet `Änderungen`); „Im Dokument zeigen“ funktioniert auch für Klausel-Radar und Arbeitszeugnis-Codes; Vorlesen liefert saubere Prosa statt Roh-JSON; „Einfach erklärt“ markiert unbelegte Zahlen/Fristen; Lösch-Kaskaden aktualisieren die Sidebar-Fristen sofort.
+
+### Performance
+
+- **Kein Ollama-Reload-Thrashing mehr**: Hintergrund-Aufgaben (Ersteindruck & Fristensuche) übernehmen den aktiven Kontext-Slot statt auf `num_ctx: 2048` herunterzuschalten, lassen interaktiven Analysen/Chats Vorrang und sparen ~15 s Modell-Reload pro Wechsel (Ersteindruck und Folge-Analysen laufen im Schnitt 3–20× schneller).
+- **Schlankerer Kaltstart**: `markdown` (~373 KB) und das deutsche Glossar (~97 KB) werden erst bei Bedarf nachgeladen (~470 KB weniger Initial-JavaScript); `sharp`, `mammoth` und `xlsx` (jetzt asynchron) laden im Main-Prozess erst beim Import.
+
 ## [1.5.0] – 2026-10-14
 
 Abschluss des Audits zu 1.3.8 (Paket 3): neue Electron-Generation, Excel-Import ohne offene

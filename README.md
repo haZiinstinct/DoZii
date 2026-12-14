@@ -13,7 +13,7 @@ deinem Rechner. Keine Cloud, keine Telemetrie, kein CDN.</p>
 </p>
 
 <p>
-  <img alt="Version" src="https://img.shields.io/badge/version-1.5.0-00d4ff?labelColor=0a0a0f" />
+  <img alt="Version" src="https://img.shields.io/badge/version-1.5.1-00d4ff?labelColor=0a0a0f" />
   <img alt="License MIT" src="https://img.shields.io/badge/license-MIT-00d4ff?labelColor=0a0a0f" />
   <img alt="Electron 44" src="https://img.shields.io/badge/Electron-44-00d4ff?labelColor=0a0a0f&logo=electron&logoColor=white" />
   <img alt="React 19" src="https://img.shields.io/badge/React-19-00d4ff?labelColor=0a0a0f&logo=react&logoColor=white" />
