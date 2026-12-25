@@ -414,10 +414,10 @@ export function SettingsPage() {
           <span className="font-mono text-sm text-brand-text">DoZii {appVersion || '–'}</span>
 
           <a
-            href="https://hazii.org"
+            href="https://hazii.de"
             onClick={(e) => {
               e.preventDefault()
-              window.open('https://hazii.org', '_blank')
+              window.open('https://hazii.de', '_blank')
             }}
             dir="ltr"
             aria-label={t('settings.creditAria')}
@@ -426,7 +426,7 @@ export function SettingsPage() {
             <span className="text-brand-text-dim">{'// code: '}</span>
             <span className="font-bold tracking-tight text-brand-cyan">
               ha<span className="text-brand-text-bright">Z</span>ii
-              <span className="text-brand-cyan-dim">.org</span>
+              <span className="text-brand-cyan-dim">.de</span>
             </span>
           </a>
 

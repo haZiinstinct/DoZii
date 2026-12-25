@@ -70,7 +70,7 @@ linux:
 appImage:
   artifactName: DoZii-${version}-linux-${arch}.${ext}
 nsis:
-  # Stabiler Name ohne Version: hazii.org verlinkt releases/latest/download/DoZii-Setup.exe
+  # Stabiler Name ohne Version: hazii.de verlinkt releases/latest/download/DoZii-Setup.exe
   artifactName: DoZii-Setup.${ext}
   shortcutName: DoZii
   uninstallDisplayName: DoZii
