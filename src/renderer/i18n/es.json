@@ -537,7 +537,16 @@
       "mitwirkung": "Colaboración",
       "sonstige": "Plazo"
     },
-    "scanFailed": "La búsqueda de plazos falló. Eso no significa que no haya plazo en el documento: revisa el original."
+    "scanFailed": "La búsqueda de plazos falló. Eso no significa que no haya plazo en el documento: revisa el original.",
+    "note": {
+      "rulePeriod": "El documento no indica una duración utilizable del plazo. Se aplica el plazo legal habitual: {{period}} ({{basis}}).",
+      "assumedFine": "Se ha supuesto una resolución de multa (Bußgeldbescheid); para una liquidación de impuestos el plazo es de un mes (§ 355 AO).",
+      "fineNotice": "El documento menciona una resolución de multa (Bußgeldbescheid): solo cabe un «Einspruch», que debe llegar en un plazo de dos semanas.",
+      "dismissal": "Se ha detectado una carta de despido: la demanda contra un despido debe presentarse ante el tribunal laboral en las tres semanas siguientes a su recepción. El cálculo parte de la fecha de la carta; lo que cuenta es el día en que la recibiste.",
+      "notShifted": "La fecha cae en un día no laborable, pero no se aplaza: el § 193 BGB no se aplica a los plazos de preaviso. La rescisión debe llegar con suficiente antelación.",
+      "shifted": "El fin calculado del plazo es un día no laborable: {{from}}. Según el § 193 BGB cuenta el siguiente día laborable: {{to}}.",
+      "postal": "Calculado a partir de la fecha de la resolución. Si llegó por correo, se considera notificada el cuarto día posterior (§ 41 Abs. 2 VwVfG, § 122 Abs. 2 AO, § 37 Abs. 2 SGB X). En ese caso, el último día posible es: {{date}}."
+    }
   },
   "glossary": {
     "explain": "¿Qué significa esto?",

@@ -190,6 +190,32 @@ describe('computeDeadline - Regelkatalog', () => {
     expect(result?.confidence).toBe('medium')
   })
 
+  it('liefert die Begruendung auch als uebersetzbare Bausteine', () => {
+    const result = computeDeadline({
+      anchor: anchor({ startDateIso: '2025-02-15' }),
+      todayIso: '2025-02-20'
+    })
+    expect(result?.noteParts).toEqual([
+      {
+        code: 'rulePeriod',
+        value: 1,
+        unit: 'month',
+        basis: '§ 70 Abs. 1 VwGO / § 84 Abs. 1 SGG'
+      },
+      { code: 'shifted', fromIso: '2025-03-15', toIso: '2025-03-17' },
+      { code: 'postal', latestIso: result?.latestDueDateIso }
+    ])
+  })
+
+  it('rechnet einen als Widerspruch gelesenen Bussgeldbescheid mit zwei Wochen', () => {
+    const result = computeDeadline({
+      anchor: anchor({ startDateIso: '2025-03-03' }),
+      todayIso: '2025-03-05',
+      hint: 'Bußgeldbescheid wegen einer Ordnungswidrigkeit im Straßenverkehr'
+    })
+    expect(result?.dueDateIso).toBe('2025-03-17')
+  })
+
   it('Widerspruch ohne Rechtsbehelfsbelehrung: bewusst keine Jahresfrist', () => {
     // Ob die Belehrung wirklich fehlt, laesst sich am Text nicht sicher sagen -
     // ein zu Unrecht versprochenes Jahr waere der teurere Fehler.

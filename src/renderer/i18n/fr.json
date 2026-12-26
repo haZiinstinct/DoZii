@@ -537,7 +537,16 @@
       "mitwirkung": "Obligation de coopérer",
       "sonstige": "Délai"
     },
-    "scanFailed": "La recherche de délais a échoué. Cela ne veut pas dire qu’il n’y a pas de délai dans le document : vérifie l’original."
+    "scanFailed": "La recherche de délais a échoué. Cela ne veut pas dire qu’il n’y a pas de délai dans le document : vérifie l’original.",
+    "note": {
+      "rulePeriod": "Le document n’indique pas de durée exploitable. Le délai légal habituel est appliqué : {{period}} ({{basis}}).",
+      "assumedFine": "Un avis d’amende (Bußgeldbescheid) a été supposé ; pour un avis d’imposition, le délai est d’un mois (§ 355 AO).",
+      "fineNotice": "Le document mentionne un avis d’amende (Bußgeldbescheid) : seul un « Einspruch » est possible, et il doit arriver dans un délai de deux semaines.",
+      "dismissal": "Lettre de licenciement détectée : un licenciement par l’employeur doit être contesté devant le tribunal du travail dans les trois semaines suivant sa réception. Le calcul part de la date de la lettre ; c’est le jour où tu l’as reçue qui compte.",
+      "notShifted": "La date tombe un jour non ouvré, mais elle n’est pas reportée : le § 193 BGB ne s’applique pas aux délais de préavis. La résiliation doit arriver suffisamment tôt.",
+      "shifted": "La fin calculée du délai est un jour non ouvré : {{from}}. Selon le § 193 BGB, c’est le jour ouvré suivant qui compte : {{to}}.",
+      "postal": "Calculé à partir de la date de la décision. Si elle est arrivée par la poste, elle est réputée notifiée le quatrième jour suivant (§ 41 Abs. 2 VwVfG, § 122 Abs. 2 AO, § 37 Abs. 2 SGB X). La fin du délai est alors au plus tard : {{date}}."
+    }
   },
   "glossary": {
     "explain": "Ça veut dire quoi ?",

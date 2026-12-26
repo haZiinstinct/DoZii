@@ -76,6 +76,7 @@ export const deadlines = sqliteTable('deadlines', {
   confidence: text('confidence').notNull(), // high | medium | low
   source: text('source').notNull(), // explicit | computed
   note: text('note'),
+  noteParts: text('note_parts'), // JSON: DeadlineNotePart[]
   createdAt: text('created_at').notNull()
 })
 

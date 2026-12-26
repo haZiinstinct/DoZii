@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterAll } from 'vitest'
-import { mkdtempSync, readdirSync, rmSync } from 'fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
@@ -27,5 +27,18 @@ describe('logger - Rotation zur Laufzeit', () => {
       'dozii-2026-10-14.log'
     ])
     vi.useRealTimers()
+  })
+})
+
+describe('logger - Datenschutz', () => {
+  it('schreibt weder Dateinamen noch Pfade in die Logdatei', () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    logger.error('test', 'Import fehlgeschlagen', {
+      error: 'Text konnte nicht aus "Kuendigung_Mueller.pdf" extrahiert werden',
+      nested: { cause: "ENOENT: open 'C:\\Users\\Anna\\Zeugnis 2026.pdf'" }
+    })
+    const content = readFileSync(logger.getCurrentLogFile()!, 'utf8')
+    expect(content).toContain('Import fehlgeschlagen')
+    expect(content).not.toMatch(/Mueller|Anna|Zeugnis/)
   })
 })

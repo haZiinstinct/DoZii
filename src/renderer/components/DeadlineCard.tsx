@@ -11,6 +11,7 @@ import {
 import { useTranslation } from 'react-i18next'
 import { daysUntil, deadlineUrgency, effectiveDueIso } from '@shared/deadline-calc'
 import { parseIsoDate } from '@shared/german-holidays'
+import { formatDeadlineNote } from '@/lib/deadline-note'
 import type { Deadline } from '@shared/types'
 
 interface Props {
@@ -162,7 +163,11 @@ export function DeadlineCard({ deadline, todayIso, onAddToCalendar }: Props): Re
               className="mt-0.5 flex-shrink-0 text-brand-amber"
               aria-hidden="true"
             />
-            <span>{deadline.note}</span>
+            <span>
+              {deadline.noteParts
+                ? formatDeadlineNote(deadline.noteParts, t, i18n.language)
+                : deadline.note}
+            </span>
           </li>
         )}
       </ul>

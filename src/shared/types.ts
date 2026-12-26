@@ -471,6 +471,16 @@ export interface DeadlineAnchor {
   confidence: DeadlineConfidence
 }
 
+/**
+ * Baustein der Fristbegruendung: Schluessel plus Werte statt fertigem Satz,
+ * damit die Oberflaeche ihn uebersetzen kann (`deadlines.note.*`).
+ */
+export type DeadlineNotePart =
+  | { code: 'rulePeriod'; value: number; unit: DeadlinePeriodUnit; basis: string }
+  | { code: 'assumedFine' | 'fineNotice' | 'dismissal' | 'notShifted' }
+  | { code: 'shifted'; fromIso: string; toIso: string }
+  | { code: 'postal'; latestIso: string }
+
 /** Berechnete, gespeicherte Frist. */
 export interface Deadline {
   id: string
@@ -490,8 +500,10 @@ export interface Deadline {
   confidence: DeadlineConfidence
   /** 'explicit' = Datum stand im Dokument, 'computed' = aus Regel berechnet. */
   source: 'explicit' | 'computed'
-  /** Hinweis zur Berechnung, z.B. "auf Montag verschoben (Fristende Samstag)". */
+  /** Hinweis zur Berechnung, deutsch - fuer den Kalender-Export und alte Eintraege. */
   note: string | null
+  /** Derselbe Hinweis in uebersetzbarer Form; null bei Fristen aus DoZii bis 1.5.1. */
+  noteParts: DeadlineNotePart[] | null
   createdAt: string
 }
 
