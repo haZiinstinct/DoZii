@@ -212,6 +212,7 @@
     "unknown": "Desconocido",
     "strengths": {
       "gemma4:12b": "Mejores resultados en nuestras pruebas: notas y plazos sin un solo error. Para tarjetas gráficas desde 10 GB.",
+      "gemma4:e4b-it-qat": "Más rápido que Qwen 3 (4B) y encuentra más cláusulas críticas; igual de bueno en las notas. Para tarjetas gráficas desde 8 GB.",
       "qwen3:4b": "El más fiable detectando plazos en nuestras pruebas y acierta el riesgo contractual. Cabe en un portátil.",
       "qwen3:8b": "Mejor en notas y cláusulas que Qwen 3 (4B), pero no encuentra dos de siete plazos. Eliégelo solo si te importan sobre todo los contratos."
     },

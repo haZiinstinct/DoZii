@@ -298,6 +298,8 @@ export async function chatOnce(options: {
   temperature?: number
   numCtx?: number
   numPredict?: number
+  /** Denkmodus. Braucht Platz im Kontextfenster, deshalb nur auf Ansage. */
+  think?: boolean
   background?: boolean
 }): Promise<string> {
   const ollama = getRunClient()
@@ -327,7 +329,7 @@ export async function chatOnce(options: {
           { role: 'user', content: options.prompt }
         ],
         stream: true,
-        think: false,
+        think: options.think ?? false,
         options: modelOptions
       })
       const parts: string[] = []
@@ -502,6 +504,8 @@ export interface StreamOptions {
   channel?: string
   temperature?: number
   numCtx?: number
+  /** Denkmodus, siehe chatOnce. */
+  think?: boolean
 }
 
 function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
@@ -612,7 +616,16 @@ async function consumeStream(
 }
 
 export async function streamChat(options: StreamOptions): Promise<StreamResult> {
-  const { model, prompt, system, win, channel = 'analysis:chunk', temperature, numCtx } = options
+  const {
+    model,
+    prompt,
+    system,
+    win,
+    channel = 'analysis:chunk',
+    temperature,
+    numCtx,
+    think = false
+  } = options
   const ollama = getRunClient()
 
   logger.info('ollama-client', 'Starting chat stream', {
@@ -644,7 +657,7 @@ export async function streamChat(options: StreamOptions): Promise<StreamResult> 
               { role: 'user', content: prompt }
             ],
             stream: true,
-            think: false,
+            think,
             options: Object.keys(chatOptions).length > 0 ? chatOptions : undefined
           })
 

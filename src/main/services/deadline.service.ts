@@ -4,6 +4,7 @@ import { getDb, schema } from '../db'
 import { getDocumentById } from './document-store.service'
 import { chatOnce, getPreferredBackgroundNumCtx } from './ollama-client.service'
 import { buildDeadlineExtractPrompt } from '../prompts/deadline-extract.prompt'
+import { needsThinking } from '@shared/model-catalog'
 import { parseDeadlineAnchors } from '../lib/parse-deadline-anchors'
 import { computeDeadline } from '@shared/deadline-calc'
 import { findDeadlineAnchors } from '@shared/fristen-radar'
@@ -199,6 +200,7 @@ export async function scanDeadlines(
       prompt: user,
       temperature: 0.1,
       numCtx: getPreferredBackgroundNumCtx(modelName, DEFAULT_NUM_CTX),
+      think: needsThinking(modelName),
       background: true
     })
 
