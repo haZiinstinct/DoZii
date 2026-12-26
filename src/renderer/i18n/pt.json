@@ -537,7 +537,16 @@
       "mitwirkung": "Colaboração",
       "sonstige": "Prazo"
     },
-    "scanFailed": "A procura de prazos falhou. Isso não significa que não exista prazo no documento – verifica o original."
+    "scanFailed": "A procura de prazos falhou. Isso não significa que não exista prazo no documento – verifica o original.",
+    "note": {
+      "rulePeriod": "O documento não indica uma duração utilizável do prazo. Aplica-se o prazo legal habitual: {{period}} ({{basis}}).",
+      "assumedFine": "Assumiu-se uma notificação de coima (Bußgeldbescheid); para uma liquidação de imposto, o prazo é de um mês (§ 355 AO).",
+      "fineNotice": "O documento menciona uma notificação de coima (Bußgeldbescheid): só é possível um «Einspruch», que tem de chegar no prazo de duas semanas.",
+      "dismissal": "Carta de despedimento detetada: a ação contra um despedimento pelo empregador tem de ser apresentada no tribunal do trabalho no prazo de três semanas após a receção. O cálculo parte da data da carta; o que conta é o dia em que a recebeu.",
+      "notShifted": "A data calha num dia não útil, mas não é adiada: o § 193 BGB não se aplica a prazos de aviso prévio. A rescisão tem de chegar com antecedência suficiente.",
+      "shifted": "O fim calculado do prazo é um dia não útil: {{from}}. Segundo o § 193 BGB, conta o dia útil seguinte: {{to}}.",
+      "postal": "Calculado a partir da data da decisão. Se chegou pelo correio, só se considera notificada no quarto dia seguinte (§ 41 Abs. 2 VwVfG, § 122 Abs. 2 AO, § 37 Abs. 2 SGB X). Nesse caso, o prazo termina o mais tardar em: {{date}}."
+    }
   },
   "glossary": {
     "explain": "O que quer isto dizer?",

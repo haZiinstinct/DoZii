@@ -5,6 +5,15 @@ Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1
 
 ## [Unveröffentlicht]
 
+### Behoben
+
+- **Bußgeldbescheid, Frist zu lang**: Las das Modell bei einem Bußgeldbescheid „Widerspruch“ statt „Einspruch“ und stand keine Fristdauer im Dokument, rechnete DoZii mit einem Monat. Jetzt gelten die zwei Wochen nach § 67 OWiG, mit Hinweis auf den richtigen Rechtsbehelf.
+- **Fristbegründung in allen neun Sprachen**: Warum eine Frist so berechnet ist, stand bisher immer auf Deutsch. Bereits gespeicherte Fristen zeigen den deutschen Text, bis eine neue Analyse des Dokuments die Fristen neu berechnet.
+
+### Datenschutz
+
+- **Keine Dateinamen und Pfade mehr in der Logdatei**: Fehlermeldungen beim Import und Export nannten bisher den Dateinamen. Er wird jetzt zentral vor dem Schreiben entfernt.
+
 ## [1.5.1] – 2026-12-14
 
 Fullstack-Audit, Stabilitätsfixes und deutliche Performance-Optimierungen über Backend, Fachlogik und Oberfläche.

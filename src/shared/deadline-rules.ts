@@ -13,7 +13,7 @@
  * Keine Node-/DOM-APIs -> in Main- UND Renderer-Prozess nutzbar.
  */
 
-import type { DeadlineKind, DeadlinePeriodUnit } from './types'
+import type { DeadlineKind, DeadlineNotePart, DeadlinePeriodUnit } from './types'
 
 export interface DeadlineRule {
   kind: DeadlineKind
@@ -25,6 +25,8 @@ export interface DeadlineRule {
   legalBasis: string
   /** Zusatzhinweis, wenn die Regel auf einer Annahme beruht. */
   note?: string
+  /** Uebersetzbare Form von `note`. */
+  notePart?: DeadlineNotePart
 }
 
 // --- Stichwoerter zur Unterscheidung der Fallgruppen -------------------------
@@ -123,6 +125,20 @@ export function defaultRuleFor(kind: DeadlineKind, hint?: string): DeadlineRule 
 
   switch (kind) {
     case 'widerspruch':
+      // Gegen einen Bussgeldbescheid gibt es keinen Widerspruch, nur den
+      // Einspruch mit zwei Wochen. Verwechselt das Modell beides, kaeme sonst
+      // eine doppelt so lange Frist heraus.
+      if (normalized.includes('bussgeldbescheid')) {
+        return {
+          kind,
+          periodValue: 2,
+          periodUnit: 'week',
+          label: 'Einspruch gegen den Bußgeldbescheid',
+          legalBasis: '§ 67 Abs. 1 OWiG',
+          note: 'Das Dokument nennt einen Bußgeldbescheid: Dagegen hilft nur ein Einspruch, und der muss innerhalb von zwei Wochen eingehen.',
+          notePart: { code: 'fineNotice' }
+        }
+      }
       /*
        * § 70 Abs. 1 VwGO / § 84 Abs. 1 SGG: ein Monat ab Bekanntgabe.
        *
@@ -167,11 +183,14 @@ export function defaultRuleFor(kind: DeadlineKind, hint?: string): DeadlineRule 
         kind,
         periodValue: 2,
         periodUnit: 'week',
-        label: 'Einspruch gegen den Bussgeldbescheid',
+        label: 'Einspruch gegen den Bußgeldbescheid',
         legalBasis: '§ 67 Abs. 1 OWiG',
-        note: matches(normalized, BUSSGELD_HINTS)
-          ? undefined
-          : 'Angenommen wurde ein Bussgeldbescheid; bei einem Steuerbescheid gilt ein Monat (§ 355 AO).'
+        ...(matches(normalized, BUSSGELD_HINTS)
+          ? {}
+          : {
+              note: 'Angenommen wurde ein Bußgeldbescheid; bei einem Steuerbescheid gilt ein Monat (§ 355 AO).',
+              notePart: { code: 'assumedFine' }
+            })
       }
 
     case 'klage':
@@ -182,7 +201,8 @@ export function defaultRuleFor(kind: DeadlineKind, hint?: string): DeadlineRule 
           periodUnit: 'week',
           label: 'Kündigungsschutzklage',
           legalBasis: '§ 4 KSchG',
-          note: 'Kündigungsschreiben erkannt: Gegen eine Kündigung des Arbeitgebers muss innerhalb von drei Wochen nach Zugang Klage beim Arbeitsgericht erhoben werden. Gerechnet ab dem Datum des Schreibens - maßgeblich ist der Tag, an dem es dir zuging.'
+          note: 'Kündigungsschreiben erkannt: Gegen eine Kündigung des Arbeitgebers muss innerhalb von drei Wochen nach Zugang Klage beim Arbeitsgericht erhoben werden. Gerechnet ab dem Datum des Schreibens - maßgeblich ist der Tag, an dem es dir zuging.',
+          notePart: { code: 'dismissal' }
         }
       }
       return {

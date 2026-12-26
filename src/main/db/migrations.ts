@@ -123,6 +123,12 @@ const LATEST_DUE_DATE_SQL = `
   ALTER TABLE deadlines ADD COLUMN latest_due_date TEXT;
 `
 
+// v7: Fristbegruendung als Schluessel plus Werte. `note` ist ein fertiger
+// deutscher Satz und liess sich in den anderen acht Sprachen nicht anzeigen.
+const NOTE_PARTS_SQL = `
+  ALTER TABLE deadlines ADD COLUMN note_parts TEXT;
+`
+
 export const MIGRATIONS: Migration[] = [
   {
     version: 1,
@@ -158,6 +164,12 @@ export const MIGRATIONS: Migration[] = [
     version: 6,
     up: (db) => {
       db.exec(LATEST_DUE_DATE_SQL)
+    }
+  },
+  {
+    version: 7,
+    up: (db) => {
+      db.exec(NOTE_PARTS_SQL)
     }
   }
 ]

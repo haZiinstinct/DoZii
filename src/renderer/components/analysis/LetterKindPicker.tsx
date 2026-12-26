@@ -105,7 +105,7 @@ export function LetterKindPicker({
                           {t(`results.letter.kinds.${kind}`)}
                         </span>
                         {isSuggested && (
-                          <span className="inline-flex items-center gap-1 rounded-lg border border-brand-cyan/30 bg-brand-cyan/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-brand-cyan">
+                          <span className="inline-flex items-center gap-1 rounded-lg border border-brand-cyan/30 bg-brand-cyan/10 px-2 py-0.5 text-[0.6875rem] font-semibold uppercase tracking-wider text-brand-cyan">
                             <Sparkles size={10} aria-hidden="true" />
                             {t('document.modeRecommended')}
                           </span>

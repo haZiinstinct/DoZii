@@ -10,6 +10,22 @@ describe('defaultRuleFor', () => {
     expect(rule).toMatchObject({ periodValue: 1, periodUnit: 'month' })
   })
 
+  it('Widerspruch beim Bussgeldbescheid: zwei Wochen wie beim Einspruch', () => {
+    // Das Modell verwechselt Widerspruch und Einspruch - ein Monat waere zu lang.
+    expect(defaultRuleFor('widerspruch', 'Bußgeldbescheid der Stadt Goslar')).toMatchObject({
+      periodValue: 2,
+      periodUnit: 'week',
+      legalBasis: '§ 67 Abs. 1 OWiG',
+      notePart: { code: 'fineNotice' }
+    })
+  })
+
+  it('Widerspruch: ein Hinweis auf Ordnungswidrigkeiten allein verkuerzt die Frist nicht', () => {
+    expect(
+      defaultRuleFor('widerspruch', 'Verstöße können als Ordnungswidrigkeit geahndet werden.')
+    ).toMatchObject({ periodValue: 1, periodUnit: 'month' })
+  })
+
   it('Klage im Verwaltungsrecht: ein Monat', () => {
     expect(defaultRuleFor('klage', 'Widerspruchsbescheid der Stadt Hagen')).toMatchObject({
       periodValue: 1,

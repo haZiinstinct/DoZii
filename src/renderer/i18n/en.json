@@ -537,7 +537,16 @@
       "mitwirkung": "Duty to cooperate",
       "sonstige": "Deadline"
     },
-    "scanFailed": "The deadline search failed. That does not mean there is no deadline in the document – please check the original."
+    "scanFailed": "The deadline search failed. That does not mean there is no deadline in the document – please check the original.",
+    "note": {
+      "rulePeriod": "The document does not state a usable period. The statutory standard period is applied: {{period}} ({{basis}}).",
+      "assumedFine": "A German penalty notice (Bußgeldbescheid) was assumed; for a tax assessment the period is one month (§ 355 AO).",
+      "fineNotice": "The document mentions a penalty notice (Bußgeldbescheid): the only remedy is an “Einspruch”, and it must arrive within two weeks.",
+      "dismissal": "Dismissal letter detected: a claim against a dismissal by the employer must be filed with the labour court within three weeks of receipt. Calculated from the date of the letter – what counts is the day you received it.",
+      "notShifted": "The date falls on a non-working day but does not move: § 193 BGB does not apply to notice periods. The notice must arrive in good time beforehand.",
+      "shifted": "The calculated end of the period is a non-working day: {{from}}. Under § 193 BGB the next working day counts: {{to}}.",
+      "postal": "Calculated from the date of the official notice. If it came by post, it only counts as delivered on the fourth day after that (§ 41 Abs. 2 VwVfG, § 122 Abs. 2 AO, § 37 Abs. 2 SGB X). The latest end of the period is then: {{date}}."
+    }
   },
   "glossary": {
     "explain": "What does that mean?",

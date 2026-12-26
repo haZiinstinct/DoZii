@@ -42,6 +42,16 @@ export function todayIso(now: Date = new Date()): string {
   return `${y}-${m}-${d}`
 }
 
+/** Unlesbarer Eintrag -> null, dann zeigt die Karte den deutschen Satz aus `note`. */
+function parseNoteParts(raw: string | null): Deadline['noteParts'] {
+  if (!raw) return null
+  try {
+    return JSON.parse(raw) as Deadline['noteParts']
+  } catch {
+    return null
+  }
+}
+
 function rowToDeadline(row: typeof schema.deadlines.$inferSelect): Deadline {
   return {
     id: row.id,
@@ -56,6 +66,7 @@ function rowToDeadline(row: typeof schema.deadlines.$inferSelect): Deadline {
     confidence: row.confidence as Deadline['confidence'],
     source: row.source as Deadline['source'],
     note: row.note,
+    noteParts: parseNoteParts(row.noteParts),
     createdAt: row.createdAt
   }
 }
@@ -108,6 +119,7 @@ function persist(documentId: string, deadlines: Deadline[]): void {
           confidence: d.confidence,
           source: d.source,
           note: d.note,
+          noteParts: d.noteParts ? JSON.stringify(d.noteParts) : null,
           createdAt: d.createdAt
         })
         .run()
@@ -156,6 +168,7 @@ export function anchorsToDeadlines(
       confidence: computed.confidence,
       source: computed.source,
       note: computed.note,
+      noteParts: computed.noteParts,
       createdAt
     })
   }

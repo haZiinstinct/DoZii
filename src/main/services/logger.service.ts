@@ -1,6 +1,7 @@
 import { app } from 'electron'
 import { join } from 'path'
 import { mkdirSync, appendFileSync, readdirSync, statSync, unlinkSync } from 'fs'
+import { sanitizeLogLine } from '@shared/diagnostic-report'
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error'
 
@@ -21,11 +22,17 @@ const MAX_PARTS_PER_DAY = 2
 const SIZE_CHECK_INTERVAL = 200
 const MAX_PREINIT_BUFFER = 500
 
+/**
+ * Fehlertexte aus Dateisystem und Import nennen Pfade und Dateinamen
+ * ("Kuendigung_Mueller.pdf") - die gehoeren nicht in die Logdatei. Zentral
+ * hier, damit nicht jeder einzelne Aufruf daran denken muss.
+ */
 function safeStringify(payload: Record<string, unknown>): string {
   try {
-    return JSON.stringify(payload, (_key, value: unknown) =>
-      typeof value === 'bigint' ? value.toString() : value
-    )
+    return JSON.stringify(payload, (_key, value: unknown) => {
+      if (typeof value === 'bigint') return value.toString()
+      return typeof value === 'string' ? sanitizeLogLine(value) : value
+    })
   } catch {
     return JSON.stringify({
       ts: payload.ts,

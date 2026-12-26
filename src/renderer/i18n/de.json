@@ -537,7 +537,16 @@
       "mitwirkung": "Mitwirkung",
       "sonstige": "Frist"
     },
-    "scanFailed": "Die Fristensuche ist fehlgeschlagen. Das heißt nicht, dass keine Frist im Dokument steht – bitte am Original prüfen."
+    "scanFailed": "Die Fristensuche ist fehlgeschlagen. Das heißt nicht, dass keine Frist im Dokument steht – bitte am Original prüfen.",
+    "note": {
+      "rulePeriod": "Das Dokument nennt keine verwertbare Fristdauer. Angesetzt ist die gesetzliche Regelfrist: {{period}} ({{basis}}).",
+      "assumedFine": "Angenommen wurde ein Bußgeldbescheid; bei einem Steuerbescheid gilt ein Monat (§ 355 AO).",
+      "fineNotice": "Das Dokument nennt einen Bußgeldbescheid: Dagegen hilft nur ein Einspruch, und der muss innerhalb von zwei Wochen eingehen.",
+      "dismissal": "Kündigungsschreiben erkannt: Gegen eine Kündigung des Arbeitgebers muss innerhalb von drei Wochen nach Zugang Klage beim Arbeitsgericht erhoben werden. Gerechnet ist ab dem Datum des Schreibens – maßgeblich ist der Tag, an dem es dir zuging.",
+      "notShifted": "Der Termin fällt auf einen arbeitsfreien Tag, verschiebt sich aber nicht: § 193 BGB gilt für Kündigungsfristen nicht. Die Kündigung muss rechtzeitig vorher zugehen.",
+      "shifted": "Das rechnerische Fristende ist ein arbeitsfreier Tag: {{from}}. Nach § 193 BGB gilt der nächste Werktag: {{to}}.",
+      "postal": "Gerechnet ab dem Datum des Bescheids. Kam er per Post, gilt er erst am vierten Tag danach als bekannt gegeben (§ 41 Abs. 2 VwVfG, § 122 Abs. 2 AO, § 37 Abs. 2 SGB X). Spätestes Fristende ist dann: {{date}}."
+    }
   },
   "glossary": {
     "explain": "Was heißt das?",

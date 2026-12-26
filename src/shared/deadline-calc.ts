@@ -22,7 +22,13 @@ import {
   weekdayOf
 } from './german-holidays'
 import { defaultRuleFor, isEmploymentContext } from './deadline-rules'
-import type { DeadlineAnchor, DeadlineConfidence, DeadlineKind, DeadlinePeriodUnit } from './types'
+import type {
+  DeadlineAnchor,
+  DeadlineConfidence,
+  DeadlineKind,
+  DeadlineNotePart,
+  DeadlinePeriodUnit
+} from './types'
 
 const WEEKDAY_NAMES_DE = [
   'Sonntag',
@@ -141,6 +147,7 @@ export interface ComputedDeadline {
   latestDueDateIso: string | null
   source: 'explicit' | 'computed'
   note: string | null
+  noteParts: DeadlineNotePart[] | null
   confidence: DeadlineConfidence
   daysLeft: number
   urgency: 'expired' | 'critical' | 'soon' | 'ok'
@@ -158,6 +165,7 @@ export function computeDeadline(input: ComputeInput): ComputedDeadline | null {
   if (!isValidIsoDate(todayIso)) return null
 
   const notes: string[] = []
+  const noteParts: DeadlineNotePart[] = []
   let confidence = anchor.confidence
   let base: string
   let source: 'explicit' | 'computed'
@@ -173,7 +181,8 @@ export function computeDeadline(input: ComputeInput): ComputedDeadline | null {
 
     const period = resolvePeriod(anchor, hint)
     if (!period) return null
-    if (period.note) notes.push(period.note)
+    notes.push(...period.notes)
+    noteParts.push(...period.noteParts)
     // Aus dem Regelkatalog statt aus dem Dokument: die Aussage ist nur so
     // sicher wie die Einordnung der Fristart.
     if (period.fromRule) confidence = downgrade(confidence)
@@ -214,9 +223,11 @@ export function computeDeadline(input: ComputeInput): ComputedDeadline | null {
     notes.push(
       'Der Termin fällt auf einen arbeitsfreien Tag, verschiebt sich aber nicht - § 193 BGB gilt für Kündigungsfristen nicht. Die Kündigung muss rechtzeitig vorher zugehen.'
     )
+    noteParts.push({ code: 'notShifted' })
     shift = { iso: base, shifted: false }
   } else if (shift.shifted) {
     notes.push(describeShift(base, shift.iso))
+    noteParts.push({ code: 'shifted', fromIso: base, toIso: shift.iso })
   }
 
   let latestDueDateIso: string | null = null
@@ -227,6 +238,7 @@ export function computeDeadline(input: ComputeInput): ComputedDeadline | null {
       notes.push(
         `Gerechnet ab dem Datum des Bescheids. Kam er per Post, gilt er erst am vierten Tag danach als bekannt gegeben (§ 41 Abs. 2 VwVfG, § 122 Abs. 2 AO, § 37 Abs. 2 SGB X) - die Frist endet dann spätestens am ${formatGermanDate(latest)}.`
       )
+      noteParts.push({ code: 'postal', latestIso: latest })
     }
   }
 
@@ -237,6 +249,7 @@ export function computeDeadline(input: ComputeInput): ComputedDeadline | null {
     latestDueDateIso,
     source,
     note: notes.length > 0 ? notes.join(' ') : null,
+    noteParts: noteParts.length > 0 ? noteParts : null,
     confidence,
     daysLeft,
     urgency: deadlineUrgency(shift.iso, latestDueDateIso, todayIso)
@@ -271,14 +284,15 @@ interface ResolvedPeriod {
   value: number
   unit: DeadlinePeriodUnit
   fromRule: boolean
-  note: string | null
+  notes: string[]
+  noteParts: DeadlineNotePart[]
 }
 
 /** Dauer aus dem Dokument, sonst aus dem Regelkatalog. */
 function resolvePeriod(anchor: DeadlineAnchor, hint?: string): ResolvedPeriod | null {
   const { periodValue, periodUnit } = anchor
   if (periodUnit !== null && periodValue !== null && isPlausiblePeriod(periodValue, periodUnit)) {
-    return { value: periodValue, unit: periodUnit, fromRule: false, note: null }
+    return { value: periodValue, unit: periodUnit, fromRule: false, notes: [], noteParts: [] }
   }
 
   const rule = defaultRuleFor(anchor.kind, hint)
@@ -288,8 +302,17 @@ function resolvePeriod(anchor: DeadlineAnchor, hint?: string): ResolvedPeriod | 
   const notes = [
     `Das Dokument nennt keine verwertbare Fristdauer - angesetzt wurden ${applied} nach ${rule.legalBasis}.`
   ]
+  const noteParts: DeadlineNotePart[] = [
+    {
+      code: 'rulePeriod',
+      value: rule.periodValue,
+      unit: rule.periodUnit,
+      basis: rule.legalBasis
+    }
+  ]
   if (rule.note) notes.push(rule.note)
-  return { value: rule.periodValue, unit: rule.periodUnit, fromRule: true, note: notes.join(' ') }
+  if (rule.notePart) noteParts.push(rule.notePart)
+  return { value: rule.periodValue, unit: rule.periodUnit, fromRule: true, notes, noteParts }
 }
 
 /** Gemeinsame Plausibilitaetsgrenze - auch der Anker-Parser prueft damit. */
