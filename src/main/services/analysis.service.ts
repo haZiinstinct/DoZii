@@ -29,7 +29,7 @@ import { PLAIN_HEADINGS_DE, PLAIN_HEADINGS_EN } from '../prompts/plain-language.
 import { estimateTokens } from '../prompts/token-budget'
 import { splitIntoChunks } from '@shared/chunk-text'
 import { pickNumCtx } from '@shared/context-window-calc'
-import { isHeavyModeCapable } from '@shared/model-catalog'
+import { isHeavyModeCapable, needsThinking } from '@shared/model-catalog'
 import { extractJsonObject } from '../lib/extract-json'
 import { logger } from './logger.service'
 import { currentRun, withRun } from './stream-run'
@@ -217,7 +217,8 @@ async function runChunked(params: {
         system: prompt.system,
         prompt: prompt.user,
         temperature: prompt.temperature,
-        numCtx
+        numCtx,
+        think: isHeavyMode(mode) && needsThinking(modelName)
       })
       if (partial.trim().length > 0) partials.push(partial)
     } catch (err) {
@@ -275,6 +276,7 @@ async function runChunked(params: {
     win,
     temperature: 0.1,
     numCtx,
+    think: isHeavyMode(mode) && needsThinking(modelName),
     channel: 'analysis:chunk'
   })
 
@@ -353,7 +355,7 @@ export async function runAnalysis(
     logger.warn('analysis.service', 'Heavy mode on small model - may fail or hallucinate', {
       mode,
       model: modelName,
-      recommendation: 'Für beste Ergebnisse: qwen3:4b oder gemma4:12b'
+      recommendation: 'Für beste Ergebnisse: qwen3:4b, gemma4:e4b-it-qat oder gemma4:12b'
     })
   }
 
@@ -439,6 +441,7 @@ export async function runAnalysis(
       win,
       temperature: prompt.temperature,
       numCtx,
+      think: isHeavyMode(mode) && needsThinking(modelName),
       channel: 'analysis:chunk'
     })
     finalResponse = pass1.text
@@ -574,6 +577,7 @@ async function runVerificationPass(params: {
       win,
       temperature: 0.1, // even lower for verification
       numCtx: verifyNumCtx,
+      think: needsThinking(modelName),
       channel: 'analysis:chunk'
     })
 

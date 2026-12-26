@@ -17,18 +17,10 @@
  * 4. Grosser Kontext hilft: lange Vertraege muessen sonst in Abschnitte
  *    zerlegt werden, was Qualitaet kostet.
  *
- * Die mittlere Stufe ist bewusst LEER. Sie war mit granite4.1:8b besetzt,
- * bis alle drei Suiten mit korrektem Kontextfenster neu gemessen wurden:
- *
- *                   Zeugnis       Vertraege        Fristen
- *   qwen3:4b        0,33 - 6/6    57,1 % - 3/4     100 %
- *   granite4.1:8b   0,83 - 5/6    42,9 % - 2/4     85,7 % + Erfindung
- *   gemma4:12b      0,00 - 6/6    100 %  - 4/4     100 %
- *
- * Das 8B verliert auf jeder Suite gegen ein Modell von weniger als halber
- * Groesse und benotet zusaetzlich ein Kuendigungsschreiben als Zeugnis. Eine
- * Stufe, die 2,8 GB mehr kostet und nichts besser macht, ist keine Stufe -
- * deshalb geht es von der leichten direkt zur starken.
+ * Die mittlere Stufe war lange leer: vier 8B-Modelle verloren gegen das halb
+ * so grosse qwen3:4b. gemma4:e4b-it-qat ist das erste Modell dieser Groesse,
+ * das es schlaegt - aber nur mit eingeschaltetem Denkmodus (siehe `think`).
+ * Die Messung steht in docs/MODELLWAHL.md.
  */
 
 import type { HardwareProfile } from './types'
@@ -54,6 +46,11 @@ export interface CatalogModel {
    * ueber die Einordnung in der Auswahlliste (Reiter CPU / GPU).
    */
   cpuFriendly: boolean
+  /**
+   * Braucht das Modell den Denkmodus fuer Fristen, Zeugnis und Vertrag?
+   * gemma4:e4b-it-qat findet ohne ihn 2 von 21 Fristen, mit ihm 18.
+   */
+  think?: boolean
   /** Fuer welche Hardware-Stufe dieses Modell die Empfehlung ist. */
   recommendedFor?: HardwareProfile
 }
@@ -90,6 +87,11 @@ export function findModel(name: string): CatalogModel | undefined {
 export function isHeavyModeCapable(name: string): boolean {
   const model = findModel(name)
   return model ? model.heavyModeCapable : true
+}
+
+/** Unbekannte Modelle laufen ohne Denkmodus - nicht jedes unterstuetzt ihn. */
+export function needsThinking(name: string): boolean {
+  return findModel(name)?.think ?? false
 }
 
 /**
@@ -147,6 +149,17 @@ export const MODEL_CATALOG: readonly CatalogModel[] = [
     heavyModeCapable: true,
     cpuFriendly: false,
     recommendedFor: 'strong'
+  },
+  {
+    // Die mittlere Stufe, fuer Karten mit 8 GB.
+    name: 'gemma4:e4b-it-qat',
+    displayName: 'Gemma 4 (E4B)',
+    sizeGb: 6.1,
+    contextK: 128,
+    heavyModeCapable: true,
+    cpuFriendly: false,
+    think: true,
+    recommendedFor: 'medium'
   },
   {
     // Der Boden. Bestes kleines Modell im Test und bei den Fristen sogar das

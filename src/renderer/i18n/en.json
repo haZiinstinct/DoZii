@@ -212,6 +212,7 @@
     "unknown": "Unknown",
     "strengths": {
       "gemma4:12b": "Best results in our tests: reference grades and deadlines without a single error. For graphics cards from 10 GB.",
+      "gemma4:e4b-it-qat": "Faster than Qwen 3 (4B) and finds more critical contract clauses, equally good at reference grades. For graphics cards from 8 GB.",
       "qwen3:4b": "Most reliable at finding deadlines in our tests and judges contract risk correctly. Small enough for a laptop.",
       "qwen3:8b": "Better at grades and contract clauses than Qwen 3 (4B) – but misses two of seven deadlines. Only pick it if contracts are your main concern."
     },

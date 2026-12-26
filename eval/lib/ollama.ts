@@ -10,6 +10,7 @@
  * ein Eval-Lauf ohne Ollama wird uebersprungen, nicht rot.
  */
 
+import { needsThinking } from '../../src/shared/model-catalog'
 import { stripThinking } from '../../src/shared/strip-thinking'
 
 /** Modell fuer die Evals. Ueberschreibbar, um Prompt-Aenderungen gegen mehrere Modelle zu messen. */
@@ -111,10 +112,12 @@ export async function chat(
   user: string,
   options: ChatOptions = {}
 ): Promise<ChatResult> {
+  const model = options.model ?? EVAL_MODEL
   const body = {
-    model: options.model ?? EVAL_MODEL,
+    model,
     stream: false,
-    think: false,
+    // Wie in der App: Denkmodus nur fuer Modelle, die ihn brauchen.
+    think: needsThinking(model),
     messages: [
       { role: 'system', content: system },
       { role: 'user', content: user }

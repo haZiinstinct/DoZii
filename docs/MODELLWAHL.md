@@ -12,13 +12,59 @@ zur Zeit. Die Eval-Suiten liegen unter `eval/`, gestartet mit
 | Stufe | Modell | wofür |
 | --- | --- | --- |
 | minimal / leicht | **qwen3:4b** (2,5 GB) | der Boden: läuft ohne Grafikkarte |
-| mittel | *(leer)* | siehe unten |
+| mittel | **gemma4:e4b-it-qat** (6,1 GB) | Karten mit 8 GB, läuft mit Denkmodus |
 | stark | **gemma4:12b** (7,6 GB) | beste Ergebnisse überhaupt, ab 10 GB VRAM |
 
 `granite4.1:3b` bleibt als kleinster Download wählbar, wird aber nicht empfohlen.
 Eine Stufe für Riesenmodelle führt DoZii bewusst nicht.
 
-### Warum die Mitte leer ist
+### Die mittlere Stufe: gemma4:e4b-it-qat (gemessen am 26.12.2026)
+
+Gleiche Karte, Ollama 0.40. Drei Durchgänge mit `gemma4:e4b-it-qat`; `qwen3:4b` lief bei
+Zeugnissen und Verträgen einmal, bei den Fristen dreimal:
+
+| | qwen3:4b | gemma4:e4b-it-qat |
+| --- | --- | --- |
+| Bestandene Tests, Zeugnis und Vertrag | 8 von 11 | **31 von 33** |
+| Zeugnisnote, mittlere Abweichung | 0,50 · 6/6 | 0,33 bis 0,50 · 18/18 |
+| Kritische Klauseln gefunden | 57,1 % (4/7) | **90,5 % (19/21)** |
+| davon rot eingestuft | **57,1 % (4/7)** | 42,9 % (9/21) |
+| Gesamtrisiko exakt | 4/4 | 12/12 |
+| Fristen-Recall, Modell allein | **90,5 % (19/21)** | 85,7 % (18/21) |
+| Fristen-Recall mit Regelwerk | 100 % | 100 % |
+| Sekunden je Zeugnis oder Vertrag | 37 bis 142 | **21 bis 58** |
+
+Keines der beiden erfindet eine Frist. `gemma4:e4b-it-qat` verfehlt in jedem Durchgang
+dieselbe Klagefrist, weil es im Zitat „Widerspruchssbescheid“ schreibt und die
+Belegprüfung das verwirft. Das Regelwerk findet sie.
+
+**Nur mit Denkmodus.** Ohne ihn lässt das Modell meist das Pflichtfeld `quote` weg und
+kommt auf 9,5 % Recall (2/21). Deshalb steht `think: true` im Katalog. Er gilt nur für
+Fristen, Zeugnis und Vertrag: Die übrigen Modi reservieren 1500 Token für die Antwort,
+und der „Erste Eindruck“ bricht nach 200 ab.
+
+`qwen3:4b` denkt auch mit `think: false` weiter, im Schnitt rund 4600 Token je Bescheid.
+Erzwingt man die Antwort über ein JSON-Schema (`format`), fällt das weg und der Recall
+sinkt auf 57,1 %. Ein Schema ist hier also keine Verbesserung.
+
+**Ohne Grafikkarte** (`num_gpu: 0`, dasselbe Zeugnis): `gemma4:e4b-it-qat` schreibt 8,2
+Token/s und war in 4,4 Minuten fertig, der Prompt lag dabei schon im Cache. `qwen3:4b`
+kam auf 3,8 Token/s und schreibt rund dreimal so viel. Ein Einzelwert, deshalb bleibt die
+leichte Stufe vorerst unverändert.
+
+Ebenfalls gemessen und verworfen, Fristen-Recall des Modells allein:
+
+| Modell | ohne Denkmodus | mit Denkmodus |
+| --- | --- | --- |
+| qwen3.5:4b | 61,9 % | 57,1 %, drei von sechs Antworten leer (Fenster voll) |
+| ministral-3:8b | 57,1 % | kennt keinen |
+
+**Achtung beim Vergleichen:** `eval/deadlines.eval.ts` misst seit dem 13.10.2026
+Regelwerk und Modell zusammen, und das Regelwerk findet auf diesen Bescheiden alle
+sieben Fristen allein. Der Recall der Suite unterscheidet Modelle deshalb nicht mehr.
+Die Tabellen weiter unten stammen von davor.
+
+### Warum die Mitte vorher leer war
 
 Sie war mit `granite4.1:8b` besetzt — bis alle drei Suiten mit korrektem Kontextfenster
 neu gemessen wurden:
@@ -34,7 +80,7 @@ benotet zusätzlich ein Kündigungsschreiben als Zeugnis — was die beiden ande
 als Nicht-Zeugnis erkennen. Eine Stufe, die 2,8 GB mehr kostet und nichts besser macht,
 ist keine Stufe.
 
-Praktische Folge: Wer eine 8-GB-Karte hat, bekommt jetzt `qwen3:4b` statt `granite4.1:8b`
+Praktische Folge damals: Wer eine 8-GB-Karte hatte, bekam `qwen3:4b` statt `granite4.1:8b`
 empfohlen. Das ist kein Rückschritt, sondern die Korrektur einer Empfehlung, die auf
 Zahlen aus einer Fehlkonfiguration beruhte.
 
@@ -60,7 +106,7 @@ korrekt ablehnt.
 Deshalb steht es im Katalog als wählbar mit ehrlichem Hinweis, aber ohne Stufe. Wer weiß,
 dass er vor allem Verträge prüft, trifft die Wahl bewusst.
 
-### Die Mitte ist leer, weil dort nichts ist
+### Die Kandidaten vom September 2026
 
 Vier Kandidaten aus vier verschiedenen Familien, alle in der passenden Größe (4,7 bis
 5,3 GB, also für 8-GB-Karten). Gesiebt wurde an den **Fristen**, weil dort ein Fehler am

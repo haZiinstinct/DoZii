@@ -212,6 +212,7 @@
     "unknown": "Inconnu",
     "strengths": {
       "gemma4:12b": "Meilleurs résultats de nos tests : notes et délais sans la moindre erreur. Pour cartes graphiques à partir de 10 Go.",
+      "gemma4:e4b-it-qat": "Plus rapide que Qwen 3 (4B) et repère davantage de clauses critiques, aussi bon pour les notes. Pour cartes graphiques à partir de 8 Go.",
       "qwen3:4b": "Le plus fiable pour repérer les délais dans nos tests, et évalue correctement le risque contractuel. Tient sur un portable.",
       "qwen3:8b": "Meilleur que Qwen 3 (4B) pour les notes et les clauses – mais rate deux délais sur sept. À choisir uniquement si les contrats sont votre priorité."
     },

@@ -3,6 +3,12 @@
 Alle nennenswerten Änderungen an DoZii werden in dieser Datei dokumentiert.
 Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
+## [Unveröffentlicht]
+
+### Neu
+
+- **Eigenes Modell für Grafikkarten mit 8 GB**: DoZii empfiehlt dort jetzt `gemma4:e4b-it-qat` (6,1 GB) statt `qwen3:4b`. Im Test fand es 90 % statt 57 % der kritischen Vertragsklauseln und brauchte pro Dokument etwa ein Drittel der Zeit, bei gleich guten Zeugnisnoten. Bei Fristen, Zeugnis und Vertrag denkt das Modell vor der Antwort nach. Bereits gewählte Modelle bleiben unverändert.
+
 ## [1.5.2] – 2026-12-26
 
 Genauere Fristen, übersetzte Fristbegründungen und eine Logdatei ohne Dateinamen.
