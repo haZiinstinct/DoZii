@@ -3,7 +3,9 @@
 Alle nennenswerten Änderungen an DoZii werden in dieser Datei dokumentiert.
 Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
-## [Unveröffentlicht]
+## [1.5.2] – 2026-12-26
+
+Genauere Fristen, übersetzte Fristbegründungen und eine Logdatei ohne Dateinamen.
 
 ### Behoben
 
