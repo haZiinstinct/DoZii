@@ -25,7 +25,7 @@ Zeugnissen und Verträgen einmal, bei den Fristen dreimal:
 
 | | qwen3:4b | gemma4:e4b-it-qat |
 | --- | --- | --- |
-| Bestandene Tests, Zeugnis und Vertrag | 8 von 11 | **31 von 33** |
+| Bestandene Tests, Zeugnis und Vertrag | 8 von 11 | **30 von 33** |
 | Zeugnisnote, mittlere Abweichung | 0,50 · 6/6 | 0,33 bis 0,50 · 18/18 |
 | Kritische Klauseln gefunden | 57,1 % (4/7) | **90,5 % (19/21)** |
 | davon rot eingestuft | **57,1 % (4/7)** | 42,9 % (9/21) |

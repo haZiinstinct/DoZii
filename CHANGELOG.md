@@ -3,7 +3,9 @@
 Alle nennenswerten Änderungen an DoZii werden in dieser Datei dokumentiert.
 Das Format orientiert sich an [Keep a Changelog](https://keepachangelog.com/de/1.1.0/).
 
-## [Unveröffentlicht]
+## [1.6.0] – 2026-12-27
+
+Ein eigenes Modell für Grafikkarten mit 8 GB.
 
 ### Neu
 
