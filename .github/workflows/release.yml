@@ -77,6 +77,9 @@ jobs:
 
   release:
     needs: build
+    # Auch wenn macOS oder Linux abbricht, etwa weil kein Runner frei ist: dagegen
+    # hilft continue-on-error nicht. Ob Windows da ist, prueft der letzte Schritt.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -110,4 +113,9 @@ jobs:
           # Windows-Installer ist Pflicht - fehlt er, ist der Build durchgefallen.
           test -f dist/DoZii-Setup.exe
           files=$(find dist -maxdepth 1 -type f ! -name notes.md | sort)
-          gh release create "$tag" $files --title "$title" --notes-file dist/notes.md
+          # Gibt es das Release schon, liefert ein erneuter Lauf fehlende Dateien nach.
+          if gh release view "$tag" > /dev/null 2>&1; then
+            gh release upload "$tag" $files --clobber
+          else
+            gh release create "$tag" $files --title "$title" --notes-file dist/notes.md
+          fi
